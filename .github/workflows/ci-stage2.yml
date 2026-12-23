@@ -242,7 +242,14 @@ jobs:
           bash scripts/build-ffmpeg-media.sh || {
             echo "=== 补丁"; tail -15 "$HOME/wineps4-build/ffmpeg-media-patch.log" 2>/dev/null
             echo "=== configure"; tail -25 "$HOME/wineps4-build/ffmpeg-media-configure.log" 2>/dev/null
-            echo "=== build"; tail -35 "$HOME/wineps4-build/ffmpeg-media-build.log" 2>/dev/null; exit 1; }
+            echo "=== build"; tail -35 "$HOME/wineps4-build/ffmpeg-media-build.log" 2>/dev/null
+            echo "=== config.log 末尾（真实编译/链接错误在里头）"
+            tail -60 "$HOME/wineps4-build/ffmpeg-media-build/ffbuild/config.log" 2>/dev/null
+            echo "=== 手工探一次链接"
+            printf 'int main(void){return 0;}\n' > /tmp/t.c
+            source "$HOME/ps4-kit/toolchain/env.sh"; export PS4_RT_LIB=
+            "$HOME/ps4-kit/toolchain/bin/ps4-cc" -o /tmp/t /tmp/t.c 2>&1 | tail -20
+            exit 1; }
 
       - name: 编 FFmpeg img 版
         run: |
@@ -252,7 +259,10 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           bash scripts/build-ffmpeg-img.sh || {
             echo "=== configure"; tail -25 "$HOME/wineps4-build/ffmpeg-img-configure.log" 2>/dev/null
-            echo "=== build"; tail -35 "$HOME/wineps4-build/ffmpeg-img-build.log" 2>/dev/null; exit 1; }
+            echo "=== build"; tail -35 "$HOME/wineps4-build/ffmpeg-img-build.log" 2>/dev/null
+            echo "=== config.log 末尾"
+            tail -60 "$HOME/wineps4-build/ffmpeg-img-build/ffbuild/config.log" 2>/dev/null
+            exit 1; }
 
       - name: 清点产物
         if: always()
