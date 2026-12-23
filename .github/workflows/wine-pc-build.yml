@@ -114,6 +114,39 @@ jobs:
           df -h /
           du -sh "$WORK"/* 2>/dev/null | sort -h | tail -6
 
+      - name: 装到 install 目录（host wine，用来做 prefix）
+        run: |
+          set -e -o pipefail
+          cd "$WORK/build/wine-wow64"
+          make install > install.log 2>&1 || { tail -40 install.log; exit 1; }
+          tail -5 install.log
+          ls "$WORK/install/wine-wow64/bin" | head
+
+      - name: 造 prefix（package 里要带的那份）
+        run: |
+          set -e -o pipefail
+          export WINEPREFIX="$WORK/prefix-wow64"
+          export WINEDEBUG=-all
+          mkdir -p "$WINEPREFIX"
+          timeout 600 "$WORK/install/wine-wow64/bin/wineboot" --init > wineboot.log 2>&1 || {
+            echo "wineboot 失败："; tail -30 wineboot.log; exit 1; }
+          ls "$WINEPREFIX" | head
+          du -sh "$WINEPREFIX"
+
+      - name: 打包 host 侧产物
+        run: |
+          set -e
+          cd "$WORK"
+          tar cf host-wine.tar install prefix-wow64
+          ls -lh host-wine.tar
+
+      - name: 上传 host 侧产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: wine-host-install
+          path: ${{ github.workspace }}/../wine-build/host-wine.tar
+          retention-days: 7
+
       - name: 汇总日志到工作区
         if: always()
         run: |
