@@ -56,7 +56,26 @@ jobs:
           mkdir -p "$HOME/ps4kit-build"/{src,build,out,logs,oelf,host-tools/bin} "$HOME/wineps4-build"
           git -C "$HOME/ps4-kit" log --oneline -1
 
+      - name: 取 sysroot（有 Release 资产就直接用，省 35 分钟）
+        id: sys
+        run: |
+          set -e
+          if gh release view ci-assets -R "$GITHUB_REPOSITORY" --json assets \
+               --jq '.assets[].name' 2>/dev/null | grep -qx ps4-sysroot.tar.zst; then
+            cd "$HOME"
+            gh release download ci-assets -R "$GITHUB_REPOSITORY" -p ps4-sysroot.tar.zst -D /tmp --clobber
+            tar -I zstd -xf /tmp/ps4-sysroot.tar.zst -C "$HOME"
+            ls -l "$HOME/ps4kit-build/sysroot/lib/libz.a" "$HOME/wineps4-build/freetype/lib/libfreetype.a"
+            echo "hit=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Release 里还没有 sysroot，从零编"
+            echo "hit=false" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
       - name: 建构建树 + sysroot 覆盖层
+        if: steps.sys.outputs.hit != 'true'
         run: |
           set -e
           PSB="$HOME/ps4kit-build"
@@ -65,6 +84,7 @@ jobs:
           ls "$PSB/sysroot" | head
 
       - name: 编 libc++ 21 / libc++abi / libunwind（静态）
+        if: steps.sys.outputs.hit != 'true'
         run: |
           set -e
           export PSB="$HOME/ps4kit-build" CLANG_VER=21 JOBS="${{ inputs.jobs }}"
@@ -74,6 +94,7 @@ jobs:
           ls -l "$PSB/sysroot/lib" | grep -E "libc\+\+|libunwind" | head
 
       - name: zlib 静态库
+        if: steps.sys.outputs.hit != 'true'
         run: |
           set -e
           source "$HOME/ps4-kit/toolchain/env.sh"
@@ -89,6 +110,7 @@ jobs:
           ls -l "$PS4_SYSROOT/lib/libz.a"
 
       - name: OpenSSL 3 静态库
+        if: steps.sys.outputs.hit != 'true'
         run: |
           set -e
           source "$HOME/ps4-kit/toolchain/env.sh"
@@ -107,6 +129,7 @@ jobs:
           ls -l "$PS4_SYSROOT/lib/libssl.a" "$PS4_SYSROOT/lib/libcrypto.a"
 
       - name: FreeType 2.13.3 静态库
+        if: steps.sys.outputs.hit != 'true'
         run: |
           set -e
           source "$HOME/ps4-kit/toolchain/env.sh"
@@ -125,6 +148,7 @@ jobs:
           ls -l "$FT/lib/libfreetype.a"
 
       - name: sysroot 打包并传到 Release（永久资产，别再用 cache）
+        if: steps.sys.outputs.hit != 'true'
         run: |
           set -e
           cd "$HOME"
@@ -141,8 +165,9 @@ jobs:
           set -e
           source "$HOME/ps4-kit/toolchain/env.sh"
           cd "$HOME/ps4-kit"
-          sed -n '1,/^# --- configure + build ---$/p' gpu/build-mesa.sh | grep -v '^# --- configure + build ---$' > /tmp/mesa-setup-part.sh
-          bash /tmp/mesa-setup-part.sh
+          # 这个脚本里 HERE=$(dirname $0)，必须放在 gpu/ 下，它才找得到 mesa-patches / mesa-overlay
+          sed -n '1,/^# --- configure + build ---$/p' gpu/build-mesa.sh | grep -v '^# --- configure + build ---$' > gpu/ci-setup-part.sh
+          bash gpu/ci-setup-part.sh
           ls -l "$PSB/mesa-ps4-cross.ini" "$PSB/mesa-venv/bin/meson"
 
       - name: 建 mesa-gl 工作树（从 ps4-kit 分支开出来）
