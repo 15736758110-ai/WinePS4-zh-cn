@@ -1,0 +1,233 @@
+name: Kit stage2 (sysroot + mesa-gl + ffmpeg)
+
+# 一条龙作业：sysroot（libc++21/zlib/openssl/freetype）→ Mesa 的 GL 那半（EGL+Zink，静态）
+#            → FFmpeg media/img 两套静态库。
+# 为什么一条龙：仓库的 actions/cache 里那条 sysroot 条目一直取不回来（key 一致也 miss），
+# 与其三处各自重编 40 分钟，不如一次编完、把 sysroot 打成 tar 传 Release 当永久资产。
+
+on:
+  workflow_dispatch:
+    inputs:
+      jobs:
+        default: '4'
+
+permissions:
+  contents: write
+
+jobs:
+  stage2:
+    runs-on: ubuntu-24.04
+    env:
+      JOBS: ${{ inputs.jobs }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: 磁盘基线
+        run: df -h / | tail -1
+
+      - name: 宿主依赖
+        run: |
+          set -e
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq wget curl xz-utils zstd build-essential pkg-config cmake ninja-build \
+            patch python3-venv python3-pip glslang-tools nasm libxml2-dev libdrm-dev libudev-dev libexpat1-dev
+          wget -q https://apt.llvm.org/llvm.sh -O /tmp/llvm.sh && chmod +x /tmp/llvm.sh
+          sudo /tmp/llvm.sh 21 >/tmp/llvm.log 2>&1 || { tail -20 /tmp/llvm.log; exit 1; }
+          clang-21 --version | head -1
+
+      - name: 放好 OpenOrbis + ps4-kit
+        run: |
+          set -e
+          curl -fL --retry 3 -o /tmp/oo.tar.gz \
+            https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.4/toolchain-llvm-18.tar.gz
+          sudo mkdir -p /opt/pacbrew/ps4
+          sudo tar xzf /tmp/oo.tar.gz -C /tmp
+          sudo rm -rf /opt/pacbrew/ps4/openorbis
+          sudo mv /tmp/OpenOrbis/PS4Toolchain /opt/pacbrew/ps4/openorbis
+          sudo mkdir -p /opt/pacbrew/ps4/openorbis/cmake
+          sudo cp ci/ps4.cmake /opt/pacbrew/ps4/openorbis/cmake/ps4.cmake
+          for pair in "clang:clang-21" "clang++:clang++-21" "ld.lld:ld.lld-21" "llvm-ar:llvm-ar-21" "llvm-ranlib:llvm-ranlib-21" "llvm-strip:llvm-strip-21"; do
+            link="${pair%%:*}"; target="${pair##*:}"
+            command -v "$target" >/dev/null && sudo ln -sf "$(command -v "$target")" "/opt/pacbrew/ps4/openorbis/bin/$link"
+          done
+          rm -rf "$HOME/ps4-kit"
+          git clone -q https://github.com/iHaiDeeZ/ps4-kit.git "$HOME/ps4-kit"
+          git -C "$HOME/ps4-kit" checkout -q d01df4b
+          chmod +x "$HOME/ps4-kit"/toolchain/*.sh "$HOME/ps4-kit"/gpu/*.sh "$HOME/ps4-kit"/scripts/*.sh 2>/dev/null || true
+          mkdir -p "$HOME/ps4kit-build"/{src,build,out,logs,oelf,host-tools/bin} "$HOME/wineps4-build"
+          git -C "$HOME/ps4-kit" log --oneline -1
+
+      - name: 建构建树 + sysroot 覆盖层
+        run: |
+          set -e
+          PSB="$HOME/ps4kit-build"
+          cd "$HOME/ps4-kit"
+          bash toolchain/prepare-sysroot.sh 2>&1 | tail -10
+          ls "$PSB/sysroot" | head
+
+      - name: 编 libc++ 21 / libc++abi / libunwind（静态）
+        run: |
+          set -e
+          export PSB="$HOME/ps4kit-build" CLANG_VER=21 JOBS="${{ inputs.jobs }}"
+          cd "$HOME/ps4-kit"
+          bash toolchain/build-libcxx.sh > "$PSB/logs/libcxx.log" 2>&1 || { echo "libc++ 构建失败，末尾："; tail -60 "$PSB/logs/libcxx.log"; exit 1; }
+          tail -3 "$PSB/logs/libcxx.log"
+          ls -l "$PSB/sysroot/lib" | grep -E "libc\+\+|libunwind" | head
+
+      - name: zlib 静态库
+        run: |
+          set -e
+          source "$HOME/ps4-kit/toolchain/env.sh"
+          cd "$PSB/src"
+          [ -d zlib-1.3.1 ] || { curl -fL --retry 3 -o zlib.tar.gz https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz && tar xzf zlib.tar.gz; }
+          cd zlib-1.3.1
+          make distclean >/dev/null 2>&1 || true
+          CC="$PS4_CC $PS4_BASE_FLAGS" AR="$PS4_AR" RANLIB="$PS4_RANLIB" \
+            ./configure --static --prefix="$PS4_SYSROOT" > "$PSB/logs/zlib-configure.log" 2>&1 || { tail -20 "$PSB/logs/zlib-configure.log"; exit 1; }
+          make -j"${JOBS:-4}" libz.a > "$PSB/logs/zlib-build.log" 2>&1 || { tail -40 "$PSB/logs/zlib-build.log"; exit 1; }
+          mkdir -p "$PS4_SYSROOT/lib" "$PS4_SYSROOT/include"
+          cp -f libz.a "$PS4_SYSROOT/lib/libz.a"; cp -f zlib.h zconf.h "$PS4_SYSROOT/include/"
+          ls -l "$PS4_SYSROOT/lib/libz.a"
+
+      - name: OpenSSL 3 静态库
+        run: |
+          set -e
+          source "$HOME/ps4-kit/toolchain/env.sh"
+          cd "$PSB/src"
+          [ -d openssl-3.5.0 ] || { curl -fL --retry 3 -o openssl.tar.gz https://github.com/openssl/openssl/releases/download/openssl-3.5.0/openssl-3.5.0.tar.gz && tar xzf openssl.tar.gz; }
+          cd openssl-3.5.0
+          make distclean >/dev/null 2>&1 || true
+          OSSL_FLAGS="$(echo "$PS4_BASE_FLAGS" | sed 's/-D_GNU_SOURCE//')"
+          CC="$PS4_CC $OSSL_FLAGS" AR="$PS4_AR" RANLIB="$PS4_RANLIB" NM="llvm-nm-21" \
+            ./Configure BSD-x86_64 no-shared no-asm no-tests no-apps no-docs no-engine \
+              --prefix="$PS4_SYSROOT" --openssldir="$PS4_SYSROOT/ssl" > "$PSB/logs/openssl-configure.log" 2>&1 \
+            || { tail -30 "$PSB/logs/openssl-configure.log"; exit 1; }
+          make -j"${JOBS:-4}" build_libs > "$PSB/logs/openssl-build.log" 2>&1 \
+            || { grep -E "error:" "$PSB/logs/openssl-build.log" | head -20; exit 1; }
+          cp -f libssl.a libcrypto.a "$PS4_SYSROOT/lib/"
+          ls -l "$PS4_SYSROOT/lib/libssl.a" "$PS4_SYSROOT/lib/libcrypto.a"
+
+      - name: FreeType 2.13.3 静态库
+        run: |
+          set -e
+          source "$HOME/ps4-kit/toolchain/env.sh"
+          FT="$HOME/wineps4-build/freetype"
+          cd "$PSB/src"
+          [ -d freetype-2.13.3 ] || { curl -fL --retry 3 -o ft.tar.xz https://download.savannah.gnu.org/releases/freetype/freetype-2.13.3.tar.xz && tar xJf ft.tar.xz; }
+          cd freetype-2.13.3
+          make distclean >/dev/null 2>&1 || true
+          env -u CFLAGS CC="$PS4_CC $PS4_BASE_FLAGS" AR="$PS4_AR" RANLIB="$PS4_RANLIB" LDFLAGS="-nostdlib" \
+            ./configure --host=x86_64-pc-freebsd12 --prefix="$FT" --disable-shared --enable-static \
+              --without-harfbuzz --without-brotli --without-png --with-zlib=yes \
+              ZLIB_CFLAGS="-I$PS4_SYSROOT/include" ZLIB_LIBS="-L$PS4_SYSROOT/lib -lz" > "$PSB/logs/freetype-configure.log" 2>&1 \
+            || { tail -30 "$PSB/logs/freetype-configure.log"; exit 1; }
+          make -j"${JOBS:-4}" > "$PSB/logs/freetype-build.log" 2>&1 || { grep -E "error:" "$PSB/logs/freetype-build.log" | head -20; exit 1; }
+          make install >> "$PSB/logs/freetype-build.log" 2>&1
+          ls -l "$FT/lib/libfreetype.a"
+
+      - name: sysroot 打包并传到 Release（永久资产，别再用 cache）
+        run: |
+          set -e
+          cd "$HOME"
+          tar -I 'zstd -19 -T0' -cf /tmp/ps4-sysroot.tar.zst ps4kit-build/sysroot wineps4-build/freetype
+          ls -lh /tmp/ps4-sysroot.tar.zst
+          gh release view ci-assets -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create ci-assets -R "$GITHUB_REPOSITORY" -t "CI 资产（sysroot 等）" -n "构建流水线用的预编译资产，不对外发布。"
+          gh release upload ci-assets /tmp/ps4-sysroot.tar.zst -R "$GITHUB_REPOSITORY" --clobber
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 宿主工具 + libdrm + 交叉文件（build-mesa.sh 的 setup 段）
+        run: |
+          set -e
+          source "$HOME/ps4-kit/toolchain/env.sh"
+          cd "$HOME/ps4-kit"
+          sed -n '1,/^# --- configure + build ---$/p' gpu/build-mesa.sh | grep -v '^# --- configure + build ---$' > /tmp/mesa-setup-part.sh
+          bash /tmp/mesa-setup-part.sh
+          ls -l "$PSB/mesa-ps4-cross.ini" "$PSB/mesa-venv/bin/meson"
+
+      - name: 建 mesa-gl 工作树（从 ps4-kit 分支开出来）
+        run: |
+          set -e
+          source "$HOME/ps4-kit/toolchain/env.sh"
+          SRC="$HOME/wineps4-build/src/mesa-gl"
+          git -C "$PSB/src/mesa" worktree add -b wineps4-gl "$SRC" ps4-kit
+          sed -i -e 's/^#elif HAVE_QSORT_S$/#elif 0 \/* WinePS4 CI *\//' \
+                 -e 's/^#if HAVE_QSORT_S$/#if 0 \/* WinePS4 CI *\//' "$SRC/src/util/u_qsort.h"
+          git -C "$SRC" log --oneline -1
+
+      - name: 编 mesa-gl（EGL + Zink + RADV 静态库）
+        run: |
+          set -e
+          source "$HOME/ps4-kit/toolchain/env.sh"
+          cd "$GITHUB_WORKSPACE"
+          bash scripts/build-mesa-gl.sh > "$HOME/ps4kit-build/logs/mesa-gl.log" 2>&1 || {
+            echo "mesa-gl 失败，末尾："; tail -50 "$HOME/ps4kit-build/logs/mesa-gl.log"
+            grep -nE "error:|FAILED" "$HOME/ps4kit-build/logs/mesa-gl.log" | head -25; exit 1; }
+          tail -3 "$HOME/ps4kit-build/logs/mesa-gl.log"
+
+      - name: 备 FFmpeg 源树（官方 7.1.1 顶替 RPCS3 的树）
+        run: |
+          set -e
+          mkdir -p "$HOME/rpcs3-build/src/deps" "$HOME/rpcs3/toolchain"
+          if [ ! -d "$HOME/rpcs3-build/src/deps/ffmpeg" ]; then
+            curl -fL --retry 3 -o /tmp/ffmpeg.tar.xz https://ffmpeg.org/releases/ffmpeg-7.1.1.tar.xz
+            mkdir -p /tmp/ffx && tar xf /tmp/ffmpeg.tar.xz -C /tmp/ffx
+            mv "$(find /tmp/ffx -maxdepth 1 -mindepth 1 -type d | head -1)" "$HOME/rpcs3-build/src/deps/ffmpeg"
+          fi
+          ln -sfn "$HOME/ps4-kit/toolchain/bin" "$HOME/rpcs3/toolchain/bin"
+          ls "$HOME/rpcs3-build/src/deps/ffmpeg" | head -3
+
+      - name: 编 FFmpeg media 版
+        run: |
+          set -e
+          source "$HOME/ps4-kit/toolchain/env.sh"
+          cd "$GITHUB_WORKSPACE"
+          bash scripts/build-ffmpeg-media.sh || {
+            echo "=== 补丁"; tail -15 "$HOME/wineps4-build/ffmpeg-media-patch.log" 2>/dev/null
+            echo "=== configure"; tail -25 "$HOME/wineps4-build/ffmpeg-media-configure.log" 2>/dev/null
+            echo "=== build"; tail -35 "$HOME/wineps4-build/ffmpeg-media-build.log" 2>/dev/null; exit 1; }
+
+      - name: 编 FFmpeg img 版
+        run: |
+          set -e
+          source "$HOME/ps4-kit/toolchain/env.sh"
+          cd "$GITHUB_WORKSPACE"
+          bash scripts/build-ffmpeg-img.sh || {
+            echo "=== configure"; tail -25 "$HOME/wineps4-build/ffmpeg-img-configure.log" 2>/dev/null
+            echo "=== build"; tail -35 "$HOME/wineps4-build/ffmpeg-img-build.log" 2>/dev/null; exit 1; }
+
+      - name: 清点产物
+        if: always()
+        run: |
+          ls -lh "$HOME/wineps4-build/ffmpeg-media/lib"/*.a 2>/dev/null | head || true
+          ls -lh "$HOME/wineps4-build/ffmpeg-img/lib"/*.a 2>/dev/null | head || true
+          ls -lh "$HOME/wineps4-build/build/mesa-gl/src/egl/libEGL.a" "$HOME/wineps4-build/build/mesa-gl/src/gallium/drivers/zink/libzink.a" 2>/dev/null || true
+          df -h / | tail -1
+
+      - name: 汇总日志
+        if: always()
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/ci-logs"
+          cp "$HOME"/ps4kit-build/logs/*.log "$GITHUB_WORKSPACE/ci-logs/" 2>/dev/null || true
+          cp "$HOME"/wineps4-build/ffmpeg-*.log "$GITHUB_WORKSPACE/ci-logs/" 2>/dev/null || true
+
+      - name: 上传 mesa-gl + ffmpeg 产物
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stage2-libs
+          path: |
+            /home/runner/wineps4-build/build/mesa-gl
+            /home/runner/wineps4-build/ffmpeg-media
+            /home/runner/wineps4-build/ffmpeg-img
+            /tmp/ps4-sysroot.tar.zst
+          retention-days: 14
+
+      - name: 上传日志
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stage2-logs
+          path: ${{ github.workspace }}/ci-logs
+          retention-days: 14
+          if-no-files-found: warn
