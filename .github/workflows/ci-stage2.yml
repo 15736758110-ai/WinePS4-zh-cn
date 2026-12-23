@@ -169,6 +169,10 @@ jobs:
           sed -n '1,/^# --- configure + build ---$/p' gpu/build-mesa.sh | grep -v '^# --- configure + build ---$' > gpu/ci-setup-part.sh
           bash gpu/ci-setup-part.sh
           ls -l "$PSB/mesa-ps4-cross.ini" "$PSB/mesa-venv/bin/meson"
+          # PS4 的 musl 头里没有 FreeBSD 的 CPUSTATES/CP_* （sys/dkstat.h 那套），
+          # gallium 的 hud_cpu.c 拿它们当数组长度用，补上定义即可（HUD 不显示也不影响）
+          sed -i "s|^c_args = \['-target'|c_args = ['-DCPUSTATES=5', '-DCP_USER=0', '-DCP_NICE=1', '-DCP_SYS=2', '-DCP_INTR=3', '-DCP_IDLE=4', '-target'|" "$PSB/mesa-ps4-cross.ini"
+          grep -m1 "^c_args" "$PSB/mesa-ps4-cross.ini" | cut -c1-160
 
       - name: 建 mesa-gl 工作树（从 ps4-kit 分支开出来）
         run: |
