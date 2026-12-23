@@ -128,7 +128,7 @@ jobs:
           # 而 PS4 的 musl 是返回 int 的那版；这里去掉它
           OSSL_FLAGS="$(echo "$PS4_BASE_FLAGS" | sed 's/-D_GNU_SOURCE//')"
           CC="$PS4_CC $OSSL_FLAGS" AR="$PS4_AR" RANLIB="$PS4_RANLIB" NM="llvm-nm-21" \
-            ./Configure BSD-x86_64 no-shared no-asm no-tests no-apps no-docs \
+            ./Configure BSD-x86_64 no-shared no-asm no-tests no-apps no-docs no-engine \
               --prefix="$PS4_SYSROOT" --openssldir="$PS4_SYSROOT/ssl" \
               > "$PSB/logs/openssl-configure.log" 2>&1 \
             || { tail -30 "$PSB/logs/openssl-configure.log"; exit 1; }
