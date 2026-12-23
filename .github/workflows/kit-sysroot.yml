@@ -57,6 +57,9 @@ jobs:
           git clone -q https://github.com/iHaiDeeZ/ps4-kit.git "$HOME/ps4-kit"
           git -C "$HOME/ps4-kit" checkout -q d01df4b
           git -C "$HOME/ps4-kit" log --oneline -1
+          # 仓库里的脚本没有可执行位（上游在 WSL 里 chmod 过），这里补上
+          chmod +x "$HOME/ps4-kit"/toolchain/*.sh "$HOME/ps4-kit"/gpu/*.sh "$HOME/ps4-kit"/scripts/*.sh 2>/dev/null || true
+          ls -l "$HOME/ps4-kit/toolchain/prepare-sysroot.sh"
 
       - name: 缓存 sysroot（libc++ 21 + zlib）
         id: sysroot-cache
