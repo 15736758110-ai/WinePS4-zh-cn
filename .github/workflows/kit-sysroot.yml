@@ -68,7 +68,8 @@ jobs:
           path: |
             /home/runner/ps4kit-build/sysroot
             /home/runner/ps4kit-build/src/llvm-project-21.1.6.src
-          key: ps4-sysroot-libcxx21-zlib-openssl-v2
+            /home/runner/wineps4-build/freetype
+          key: ps4-sysroot-libcxx21-zlib-openssl-ft-v3
 
       - name: 建构建树 + sysroot 覆盖层
         if: steps.sysroot-cache.outputs.cache-hit != 'true'
@@ -121,7 +122,10 @@ jobs:
           [ -d openssl-3.5.0 ] || { curl -L -o openssl.tar.gz https://github.com/openssl/openssl/releases/download/openssl-3.5.0/openssl-3.5.0.tar.gz && tar xzf openssl.tar.gz; }
           cd openssl-3.5.0
           make distclean >/dev/null 2>&1 || true
-          CC="$PS4_CC $PS4_BASE_FLAGS" AR="$PS4_AR" RANLIB="$PS4_RANLIB" NM="llvm-nm-21" \
+          # PS4_BASE_FLAGS 里的 -D_GNU_SOURCE 会让 OpenSSL 按 glibc 的 strerror_r（返回 char*）走，
+          # 而 PS4 的 musl 是返回 int 的那版；这里去掉它
+          OSSL_FLAGS="$(echo "$PS4_BASE_FLAGS" | sed 's/-D_GNU_SOURCE//')"
+          CC="$PS4_CC $OSSL_FLAGS" AR="$PS4_AR" RANLIB="$PS4_RANLIB" NM="llvm-nm-21" \
             ./Configure BSD-x86_64 no-shared no-asm no-tests no-apps no-docs \
               --prefix="$PS4_SYSROOT" --openssldir="$PS4_SYSROOT/ssl" \
               > "$PSB/logs/openssl-configure.log" 2>&1 \
@@ -132,6 +136,28 @@ jobs:
           ls -l "$PS4_SYSROOT/lib/libssl.a" "$PS4_SYSROOT/lib/libcrypto.a"
           file "$PS4_SYSROOT/lib/libcrypto.a"
 
+      - name: 交叉编 FreeType 2.13.3 静态库（dwrite 要）
+        if: steps.sysroot-cache.outputs.cache-hit != 'true'
+        run: |
+          set -e
+          source "$HOME/ps4-kit/toolchain/env.sh"
+          FT="$HOME/wineps4-build/freetype"
+          mkdir -p "$HOME/wineps4-build"
+          cd "$PSB/src"
+          [ -d freetype-2.13.3 ] || { curl -L -o ft.tar.xz https://download.savannah.gnu.org/releases/freetype/freetype-2.13.3.tar.xz && tar xJf ft.tar.xz; }
+          cd freetype-2.13.3
+          make distclean >/dev/null 2>&1 || true
+          env -u CFLAGS -u LDFLAGS CC="$PS4_CC $PS4_BASE_FLAGS" AR="$PS4_AR" RANLIB="$PS4_RANLIB" \
+            ./configure --host=x86_64-pc-freebsd12 --prefix="$FT" --disable-shared --enable-static \
+              --without-harfbuzz --without-brotli --without-png --with-zlib=yes \
+              ZLIB_CFLAGS="-I$PS4_SYSROOT/include" ZLIB_LIBS="-L$PS4_SYSROOT/lib -lz" \
+              > "$PSB/logs/freetype-configure.log" 2>&1 \
+            || { tail -30 "$PSB/logs/freetype-configure.log"; exit 1; }
+          make -j"${JOBS:-4}" > "$PSB/logs/freetype-build.log" 2>&1 || { grep -E "error:" "$PSB/logs/freetype-build.log" | head -20; tail -20 "$PSB/logs/freetype-build.log"; exit 1; }
+          make install >> "$PSB/logs/freetype-build.log" 2>&1
+          ls -l "$FT/lib/libfreetype.a"
+          file "$FT/lib/libfreetype.a"
+
       - name: 结果核对
         if: always()
         run: |
@@ -140,5 +166,7 @@ jobs:
           du -sh "$PSB/sysroot" 2>/dev/null || echo "sysroot 不在"
           echo "--- sysroot/lib 关键库"
           ls -l "$PSB/sysroot/lib" 2>/dev/null | grep -E "libc\+\+|libc\+\+abi|libunwind|libz\.|libssl|libcrypto" || true
+          echo "--- freetype"
+          ls -l "$HOME/wineps4-build/freetype/lib/libfreetype.a" 2>/dev/null || echo "freetype 不在"
           echo "--- 磁盘"
           df -h / | tail -1
