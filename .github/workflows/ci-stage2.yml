@@ -184,7 +184,25 @@ jobs:
                  -e 's/^#if HAVE_QSORT_S$/#if 0 \/* WinePS4 CI *\//' "$SRC/src/util/u_qsort.h"
           git -C "$SRC" log --oneline -1
 
+      - name: 取 mesa-gl（有资产就不重编）
+        id: mgl
+        run: |
+          set -e
+          mkdir -p "$HOME/wineps4-build/build"
+          if gh release view ci-assets -R "$GITHUB_REPOSITORY" --json assets \
+               --jq '.assets[].name' 2>/dev/null | grep -qx mesa-gl.tar.zst; then
+            gh release download ci-assets -R "$GITHUB_REPOSITORY" -p mesa-gl.tar.zst -D /tmp --clobber
+            tar -I zstd -xf /tmp/mesa-gl.tar.zst -C "$HOME/wineps4-build/build"
+            ls -l "$HOME/wineps4-build/build/mesa-gl/src/egl/libEGL.a"
+            echo "hit=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "hit=false" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
       - name: 编 mesa-gl（EGL + Zink + RADV 静态库）
+        if: steps.mgl.outputs.hit != 'true'
         run: |
           set -e
           source "$HOME/ps4-kit/toolchain/env.sh"
@@ -195,6 +213,12 @@ jobs:
             echo "mesa-gl 失败，末尾："; tail -50 "$HOME/ps4kit-build/logs/mesa-gl.log"
             grep -nE "error:|FAILED" "$HOME/ps4kit-build/logs/mesa-gl.log" | head -25; exit 1; }
           tail -3 "$HOME/ps4kit-build/logs/mesa-gl.log"
+          cd "$HOME/wineps4-build/build"
+          tar -I 'zstd -10 -T0' -cf /tmp/mesa-gl.tar.zst mesa-gl
+          ls -lh /tmp/mesa-gl.tar.zst
+          gh release upload ci-assets /tmp/mesa-gl.tar.zst -R "$GITHUB_REPOSITORY" --clobber
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: 备 FFmpeg 源树（官方 7.1.1 顶替 RPCS3 的树）
         run: |
@@ -212,6 +236,8 @@ jobs:
         run: |
           set -e
           source "$HOME/ps4-kit/toolchain/env.sh"
+          # kit 的 ps4-cc 默认会链 libdolphinps4_rt.a（build-runtime.sh 才生成，我们没编），置空跳过
+          export PS4_RT_LIB=
           cd "$GITHUB_WORKSPACE"
           bash scripts/build-ffmpeg-media.sh || {
             echo "=== 补丁"; tail -15 "$HOME/wineps4-build/ffmpeg-media-patch.log" 2>/dev/null
@@ -222,6 +248,7 @@ jobs:
         run: |
           set -e
           source "$HOME/ps4-kit/toolchain/env.sh"
+          export PS4_RT_LIB=
           cd "$GITHUB_WORKSPACE"
           bash scripts/build-ffmpeg-img.sh || {
             echo "=== configure"; tail -25 "$HOME/wineps4-build/ffmpeg-img-configure.log" 2>/dev/null
