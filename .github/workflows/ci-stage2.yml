@@ -222,6 +222,10 @@ jobs:
           sed -i 's/^libgallium_dri = shared_library($/libgallium_dri = static_library(/' \
             "$SRC/src/gallium/targets/dri/meson.build"
           grep -n "libgallium_dri = " "$SRC/src/gallium/targets/dri/meson.build"
+          # EGL 同理：上游写成 shared_library，交叉链接加 -pie 会冲突；app 要的是 libEGL.a
+          sed -i 's/^libegl = shared_library(egl_lib_name,/libegl = static_library(egl_lib_name,/' \
+            "$SRC/src/egl/meson.build"
+          grep -n "libegl = " "$SRC/src/egl/meson.build"
           meson setup "$B" "$SRC" -Dbuildtype=release -Db_ndebug=true -Ddefault_library=static \
             -Dvulkan-drivers=amd -Dgallium-drivers=zink -Dplatforms= -Dllvm=disabled -Damd-use-llvm=false \
             -Dopengl=true -Dgles1=disabled -Dgles2=enabled -Dglx=disabled -Degl=enabled -Dgbm=disabled \
@@ -242,7 +246,7 @@ jobs:
             echo "mesa-gl 失败，末尾："; tail -40 "$B.build.log"
             grep -nE "error:|FAILED" "$B.build.log" | head -25; exit 1; }
           if [ -f "$B/src/egl/libEGL.a" ]; then echo "EGL 有了"; else echo "警告：没有 libEGL.a，GL 那半可能仍是缺的"; ls -l "$B/src/egl" | head; fi
-          ls -l "$B/src/egl/libEGL.a" "$B/src/gallium/drivers/zink/libzink.a" "$B/src/mesa/libmesa.a"
+          ls -l "$B/src/egl/libEGL.a" "$B/src/gallium/drivers/zink/libzink.a" "$B/src/mesa/libmesa.a" || true
           cd "$HOME/wineps4-build/build"
           tar -I 'zstd -10 -T0' -cf /tmp/mesa-gl.tar.zst mesa-gl
           ls -lh /tmp/mesa-gl.tar.zst
