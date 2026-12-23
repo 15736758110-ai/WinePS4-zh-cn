@@ -226,6 +226,11 @@ jobs:
           sed -i 's/^libegl = shared_library($/libegl = static_library(/' \
             "$SRC/src/egl/meson.build"
           grep -n "libegl = " "$SRC/src/egl/meson.build"
+          # EGL 的 link_args 里有 --version-script / --default-symver，lld 只认前者；
+          # 静态库本来也不需要这些链接参数，直接清空
+          sed -i 's/^  link_args : \[ld_args_bsymbolic, ld_args_gc_sections, link_args_for_egl\],/  link_args : [],/' \
+            "$SRC/src/egl/meson.build"
+          grep -n "^  link_args : " "$SRC/src/egl/meson.build"
           meson setup "$B" "$SRC" -Dbuildtype=release -Db_ndebug=true -Ddefault_library=static \
             -Dvulkan-drivers=amd -Dgallium-drivers=zink -Dplatforms= -Dllvm=disabled -Damd-use-llvm=false \
             -Dopengl=true -Dgles1=disabled -Dgles2=enabled -Dglx=disabled -Degl=enabled -Dgbm=disabled \
