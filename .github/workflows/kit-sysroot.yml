@@ -70,6 +70,8 @@ jobs:
             /home/runner/ps4kit-build/src/llvm-project-21.1.6.src
             /home/runner/wineps4-build/freetype
           key: ps4-sysroot-libcxx21-zlib-openssl-ft-v3
+          # 失败也要把已编好的 libc++ 存进缓存，别每次从零重来
+          save-always: true
 
       - name: 建构建树 + sysroot 覆盖层
         if: steps.sysroot-cache.outputs.cache-hit != 'true'
@@ -98,7 +100,7 @@ jobs:
           set -e
           source "$HOME/ps4-kit/toolchain/env.sh"
           cd "$PSB/src"
-          [ -d zlib-1.3.1 ] || { curl -L -o zlib.tar.gz https://zlib.net/fossils/zlib-1.3.1.tar.gz && tar xzf zlib.tar.gz; }
+          [ -d zlib-1.3.1 ] || { curl -fL --retry 3 -o zlib.tar.gz https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz && tar xzf zlib.tar.gz; }
           cd zlib-1.3.1
           make distclean >/dev/null 2>&1 || true
           # PS4 没有主机那套 crt1.o/-lgcc：只造静态库，可执行样例一律不要
@@ -119,7 +121,7 @@ jobs:
           set -e
           source "$HOME/ps4-kit/toolchain/env.sh"
           cd "$PSB/src"
-          [ -d openssl-3.5.0 ] || { curl -L -o openssl.tar.gz https://github.com/openssl/openssl/releases/download/openssl-3.5.0/openssl-3.5.0.tar.gz && tar xzf openssl.tar.gz; }
+          [ -d openssl-3.5.0 ] || { curl -fL --retry 3 -o openssl.tar.gz https://github.com/openssl/openssl/releases/download/openssl-3.5.0/openssl-3.5.0.tar.gz && tar xzf openssl.tar.gz; }
           cd openssl-3.5.0
           make distclean >/dev/null 2>&1 || true
           # PS4_BASE_FLAGS 里的 -D_GNU_SOURCE 会让 OpenSSL 按 glibc 的 strerror_r（返回 char*）走，
@@ -144,7 +146,7 @@ jobs:
           FT="$HOME/wineps4-build/freetype"
           mkdir -p "$HOME/wineps4-build"
           cd "$PSB/src"
-          [ -d freetype-2.13.3 ] || { curl -L -o ft.tar.xz https://download.savannah.gnu.org/releases/freetype/freetype-2.13.3.tar.xz && tar xJf ft.tar.xz; }
+          [ -d freetype-2.13.3 ] || { curl -fL --retry 3 -o ft.tar.xz https://download.savannah.gnu.org/releases/freetype/freetype-2.13.3.tar.xz && tar xJf ft.tar.xz; }
           cd freetype-2.13.3
           make distclean >/dev/null 2>&1 || true
           env -u CFLAGS -u LDFLAGS CC="$PS4_CC $PS4_BASE_FLAGS" AR="$PS4_AR" RANLIB="$PS4_RANLIB" \
