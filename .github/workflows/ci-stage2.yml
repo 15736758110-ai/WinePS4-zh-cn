@@ -222,10 +222,26 @@ jobs:
           tail -3 "$HOME/ps4kit-build/logs/mesa-gl.log"
           B="$HOME/wineps4-build/build/mesa-gl"
           if [ ! -f "$B/src/egl/libEGL.a" ]; then
-            echo "没有 libEGL.a —— 看 meson 实际生效的选项："
-            "$PSB/mesa-venv/bin/meson" configure "$B" 2>/dev/null | grep -iE "^(egl|platforms|gallium-drivers|glx|opengl|gles|dri)" || true
-            echo "--- ninja 里有没有 egl 目标"
-            grep -o "src/egl/[a-zA-Z0-9_.]*\.a" "$B/build.ninja" | sort -u | head
+            echo "没有 libEGL.a —— 诊断："
+            echo "--- setup 日志前 40 行"
+            head -40 "$B.setup.log" 2>/dev/null
+            echo "--- setup 日志尾部"
+            tail -25 "$B.setup.log" 2>/dev/null
+            echo "--- intro-buildoptions 里的关键值"
+            python3 - "$B" <<'PY2' || true
+import json,sys
+b=sys.argv[1]
+try:
+    opts={o['name']:o['value'] for o in json.load(open(b+'/meson-info/intro-buildoptions.json'))}
+    for k in ('egl','gles2','opengl','glx','platforms','gallium-drivers','vulkan-drivers','llvm','dri','egl-native-platform','default_library'):
+        if k in opts: print(k,'=',opts[k])
+except Exception as e:
+    print('读不到 intro-buildoptions:',e)
+PY2
+            echo "--- build.ninja 里 egl 相关行数"
+            grep -c egl "$B/build.ninja" || true
+            echo "--- build.ninja 里的 .a 目标"
+            grep -o "src/[a-z0-9_/]*lib[a-zA-Z0-9_]*\.a" "$B/build.ninja" | sort -u | head -20
             exit 1
           fi
           for f in src/gallium/drivers/zink/libzink.a src/mesa/libmesa.a src/amd/vulkan/libvulkan_radeon.a; do
