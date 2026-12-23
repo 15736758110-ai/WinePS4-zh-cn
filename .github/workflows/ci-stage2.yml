@@ -193,8 +193,14 @@ jobs:
                --jq '.assets[].name' 2>/dev/null | grep -qx mesa-gl.tar.zst; then
             gh release download ci-assets -R "$GITHUB_REPOSITORY" -p mesa-gl.tar.zst -D /tmp --clobber
             tar -I zstd -xf /tmp/mesa-gl.tar.zst -C "$HOME/wineps4-build/build"
-            ls -l "$HOME/wineps4-build/build/mesa-gl/src/egl/libEGL.a"
-            echo "hit=true" >> "$GITHUB_OUTPUT"
+            if [ -f "$HOME/wineps4-build/build/mesa-gl/src/egl/libEGL.a" ]; then
+              ls -l "$HOME/wineps4-build/build/mesa-gl/src/egl/libEGL.a"
+              echo "hit=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "资产里没有 libEGL.a（旧版是 -Dplatforms= 空的），重编"
+              rm -rf "$HOME/wineps4-build/build/mesa-gl"
+              echo "hit=false" >> "$GITHUB_OUTPUT"
+            fi
           else
             echo "hit=false" >> "$GITHUB_OUTPUT"
           fi
@@ -209,10 +215,18 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           # kit 的 Mesa 树里没有 ps4-gl 这个 meson 选项（那是 OrbisWeb 补丁加的），去掉再配
           sed -i 's/ -Dps4-gl=false//' scripts/build-mesa-gl.sh
+          # 空的 -Dplatforms= 根本不编 EGL；PS4 没有 DRM，用上游的 surfaceless 平台
+          sed -i 's|-Dplatforms= |-Dplatforms=surfaceless |' scripts/build-mesa-gl.sh
+          grep -o "Dplatforms=[a-z]*" scripts/build-mesa-gl.sh
           bash scripts/build-mesa-gl.sh > "$HOME/ps4kit-build/logs/mesa-gl.log" 2>&1 || {
             echo "mesa-gl 失败，末尾："; tail -50 "$HOME/ps4kit-build/logs/mesa-gl.log"
             grep -nE "error:|FAILED" "$HOME/ps4kit-build/logs/mesa-gl.log" | head -25; exit 1; }
           tail -3 "$HOME/ps4kit-build/logs/mesa-gl.log"
+          B="$HOME/wineps4-build/build/mesa-gl"
+          for f in src/egl/libEGL.a src/gallium/drivers/zink/libzink.a src/mesa/libmesa.a src/amd/vulkan/libvulkan_radeon.a; do
+            [ -f "$B/$f" ] || { echo "缺 $f"; exit 1; }
+          done
+          ls -l "$B/src/egl/libEGL.a"
           cd "$HOME/wineps4-build/build"
           tar -I 'zstd -10 -T0' -cf /tmp/mesa-gl.tar.zst mesa-gl
           ls -lh /tmp/mesa-gl.tar.zst
