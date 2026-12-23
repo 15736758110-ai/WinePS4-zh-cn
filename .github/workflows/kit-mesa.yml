@@ -72,6 +72,15 @@ jobs:
           key: mesa-26.0.8-src-v1
           save-always: true
 
+      - name: Mesa 源码里对 PS4 头差异的两处就地修正
+        run: |
+          set -e
+          S="$HOME/ps4kit-build/src/mesa"
+          [ -d "$S" ] || { echo "Mesa 源码还没 clone（先跑一次本工作流把源码缓存起来）"; exit 1; }
+          # meson 的 qsort_s 检测在 OpenOrbis 头下会误判为有，PS4 的 musl 实际没有这个函数
+          sed -i 's/^#if HAVE_QSORT_S$/#if 0 \/* WinePS4 CI: PS4 头里没有 qsort_s *\//' "$S/src/util/u_qsort.h"
+          grep -n "qsort_s" "$S/src/util/u_qsort.h" | head -3
+
       - name: 编 Mesa（RADV，PS4 系列补丁）
         run: |
           set -e
