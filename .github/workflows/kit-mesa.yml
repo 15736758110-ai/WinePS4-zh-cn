@@ -83,8 +83,11 @@ jobs:
           if ! bash gpu/build-mesa.sh > "$PSB/logs/mesa.log" 2>&1; then
             echo "第一遍没过，看是不是 qsort_s："
             grep -nE "qsort_s|error:" "$PSB/logs/mesa.log" | head -5
-            sed -i 's/^#if HAVE_QSORT_S$/#if 0 \/* WinePS4 CI: PS4 头里没有 qsort_s *\//' \
+            # 头里那一行是 #elif HAVE_QSORT_S（不是 #if），两种都兜住
+            sed -i -e 's/^#elif HAVE_QSORT_S$/#elif 0 \/* WinePS4 CI: PS4 头里没有 qsort_s *\//' \
+                   -e 's/^#if HAVE_QSORT_S$/#if 0 \/* WinePS4 CI: PS4 头里没有 qsort_s *\//' \
               "$PSB/src/mesa/src/util/u_qsort.h"
+            sed -n '70,90p' "$PSB/src/mesa/src/util/u_qsort.h"
             grep -n "qsort_s" "$PSB/src/mesa/src/util/u_qsort.h" | head -3
             bash gpu/build-mesa.sh >> "$PSB/logs/mesa.log" 2>&1 || {
               echo "Mesa 构建失败，末尾日志："

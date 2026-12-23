@@ -139,12 +139,15 @@ jobs:
           cd "$WORK"
           tar cf host-wine.tar install prefix-wow64
           ls -lh host-wine.tar
+          # upload-artifact 不接受含 .. 的路径，先搬进工作区
+          mkdir -p "$GITHUB_WORKSPACE/ci-artifacts"
+          mv host-wine.tar "$GITHUB_WORKSPACE/ci-artifacts/"
 
       - name: 上传 host 侧产物
         uses: actions/upload-artifact@v4
         with:
           name: wine-host-install
-          path: ${{ github.workspace }}/../wine-build/host-wine.tar
+          path: ${{ github.workspace }}/ci-artifacts/host-wine.tar
           retention-days: 7
 
       - name: 汇总日志到工作区
