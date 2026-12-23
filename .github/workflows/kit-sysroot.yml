@@ -49,6 +49,14 @@ jobs:
           fi
           ls /opt/pacbrew/ps4/openorbis
           ls /opt/pacbrew/ps4/openorbis/lib | head -5
+          # 这份 tarball 里没有 PacBrew 的 cmake/ps4.cmake 和 bin 下的编译器入口，补上
+          sudo mkdir -p /opt/pacbrew/ps4/openorbis/cmake
+          sudo cp ci/ps4.cmake /opt/pacbrew/ps4/openorbis/cmake/ps4.cmake
+          for pair in "clang:clang-21" "clang++:clang++-21" "ld.lld:ld.lld-21" "llvm-ar:llvm-ar-21" "llvm-ranlib:llvm-ranlib-21" "llvm-strip:llvm-strip-21"; do
+            link="${pair%%:*}"; target="${pair##*:}"
+            command -v "$target" >/dev/null && sudo ln -sf "$(command -v "$target")" "/opt/pacbrew/ps4/openorbis/bin/$link"
+          done
+          ls -l /opt/pacbrew/ps4/openorbis/bin | head -10
 
       - name: 取 ps4-kit（v01.31 用的 d01df4b）
         run: |
@@ -149,7 +157,8 @@ jobs:
           [ -d freetype-2.13.3 ] || { curl -fL --retry 3 -o ft.tar.xz https://download.savannah.gnu.org/releases/freetype/freetype-2.13.3.tar.xz && tar xJf ft.tar.xz; }
           cd freetype-2.13.3
           make distclean >/dev/null 2>&1 || true
-          env -u CFLAGS -u LDFLAGS CC="$PS4_CC $PS4_BASE_FLAGS" AR="$PS4_AR" RANLIB="$PS4_RANLIB" \
+          # autoconf 只想确认“能编能链”，PS4 上没有主机那套 crt，-nostdlib 让它的探针能过
+          env -u CFLAGS CC="$PS4_CC $PS4_BASE_FLAGS" AR="$PS4_AR" RANLIB="$PS4_RANLIB" LDFLAGS="-nostdlib" \
             ./configure --host=x86_64-pc-freebsd12 --prefix="$FT" --disable-shared --enable-static \
               --without-harfbuzz --without-brotli --without-png --with-zlib=yes \
               ZLIB_CFLAGS="-I$PS4_SYSROOT/include" ZLIB_LIBS="-L$PS4_SYSROOT/lib -lz" \
