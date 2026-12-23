@@ -1,0 +1,103 @@
+name: Kit mesa (step 2b)
+
+# 第 2 步（b）：ps4-kit 的 Mesa（RADV，PS4 系列 35 个补丁）静态库
+# 依赖 step 2a 的 sysroot：从 actions/cache 取（key 与 kit-sysroot.yml 一致）。
+# 产物打包成 artifact，后面 app/build.sh 直接用。
+
+on:
+  workflow_dispatch:
+    inputs:
+      jobs:
+        default: '4'
+
+jobs:
+  mesa:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: 磁盘基线
+        run: df -h / | tail -1
+
+      - name: 取回 sysroot 与 freetype
+        uses: actions/cache@v4
+        with:
+          path: |
+            /home/runner/ps4kit-build/sysroot
+            /home/runner/ps4kit-build/src/llvm-project-21.1.6.src
+            /home/runner/wineps4-build/freetype
+          key: ps4-sysroot-libcxx21-zlib-openssl-ft-v3
+          save-always: true
+      - name: 确认 sysroot 在里面
+        run: |
+          ls -l /home/runner/ps4kit-build/sysroot/lib/libz.a /home/runner/ps4kit-build/sysroot/lib/libssl.a || {
+            echo "缓存里没有 sysroot，先跑一次 Kit toolchain + sysroot (step 2a)"; exit 1; }
+
+      - name: 宿主依赖
+        run: |
+          set -e
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq wget curl xz-utils build-essential pkg-config cmake ninja-build \
+            python3-venv python3-pip glslang-tools libxml2-dev libdrm-dev libudev-dev libexpat1-dev
+          wget -q https://apt.llvm.org/llvm.sh -O /tmp/llvm.sh && chmod +x /tmp/llvm.sh
+          sudo /tmp/llvm.sh 21 >/tmp/llvm.log 2>&1 || { tail -20 /tmp/llvm.log; exit 1; }
+          clang-21 --version | head -1
+
+      - name: OpenOrbis + ps4-kit
+        run: |
+          set -e
+          if [ ! -d /opt/pacbrew/ps4/openorbis/include ]; then
+            curl -fL --retry 3 -o /tmp/oo.tar.gz \
+              https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.4/toolchain-llvm-18.tar.gz
+            sudo mkdir -p /opt/pacbrew/ps4
+            sudo tar xzf /tmp/oo.tar.gz -C /tmp
+            sudo mv /tmp/OpenOrbis/PS4Toolchain /opt/pacbrew/ps4/openorbis
+          fi
+          sudo mkdir -p /opt/pacbrew/ps4/openorbis/cmake
+          sudo cp ci/ps4.cmake /opt/pacbrew/ps4/openorbis/cmake/ps4.cmake
+          for pair in "clang:clang-21" "clang++:clang++-21" "ld.lld:ld.lld-21" "llvm-ar:llvm-ar-21" "llvm-ranlib:llvm-ranlib-21" "llvm-strip:llvm-strip-21"; do
+            link="${pair%%:*}"; target="${pair##*:}"
+            command -v "$target" >/dev/null && sudo ln -sf "$(command -v "$target")" "/opt/pacbrew/ps4/openorbis/bin/$link"
+          done
+          rm -rf "$HOME/ps4-kit"
+          git clone -q https://github.com/iHaiDeeZ/ps4-kit.git "$HOME/ps4-kit"
+          git -C "$HOME/ps4-kit" checkout -q d01df4b
+          chmod +x "$HOME/ps4-kit"/toolchain/*.sh "$HOME/ps4-kit"/gpu/*.sh "$HOME/ps4-kit"/scripts/*.sh 2>/dev/null || true
+          mkdir -p "$HOME/ps4kit-build"/{src,build,out,logs,oelf,host-tools/bin}
+          git -C "$HOME/ps4-kit" log --oneline -1
+
+      - name: 缓存 Mesa 源码（约 1 GB，别每轮重下）
+        uses: actions/cache@v4
+        with:
+          path: /home/runner/ps4kit-build/src/mesa
+          key: mesa-26.0.8-src-v1
+          save-always: true
+
+      - name: 编 Mesa（RADV，PS4 系列补丁）
+        run: |
+          set -e
+          source "$HOME/ps4-kit/toolchain/env.sh"
+          cd "$HOME/ps4-kit"
+          bash gpu/build-mesa.sh > "$PSB/logs/mesa.log" 2>&1 || {
+            echo "Mesa 构建失败，末尾日志："
+            tail -60 "$PSB/logs/mesa.log"
+            echo "--- 关键错误"
+            grep -nE "error:|FAILED|meson.build:[0-9]+:[0-9]+: ERROR" "$PSB/logs/mesa.log" | head -20
+            exit 1
+          }
+          tail -5 "$PSB/logs/mesa.log"
+
+      - name: 清点产物
+        if: always()
+        run: |
+          B="$HOME/ps4kit-build/build/mesa"
+          du -sh "$B" 2>/dev/null || echo "mesa 构建目录不在"
+          ls "$B"/src/amd/vulkan/libvulkan_radeon.a "$B"/src/amd/common/libamd_common.a 2>/dev/null || true
+          df -h / | tail -1
+
+      - name: 上传 Mesa 产物
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mesa-radv
+          path: /home/runner/ps4kit-build/build/mesa
+          retention-days: 7
