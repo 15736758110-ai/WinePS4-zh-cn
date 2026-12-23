@@ -215,15 +215,20 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           # kit 的 Mesa 树里没有 ps4-gl 这个 meson 选项（那是 OrbisWeb 补丁加的），去掉再配
           sed -i 's/ -Dps4-gl=false//' scripts/build-mesa-gl.sh
-          # 空的 -Dplatforms= 根本不编 EGL；PS4 没有 DRM，用上游的 surfaceless 平台
-          sed -i 's|-Dplatforms= |-Dplatforms=surfaceless |' scripts/build-mesa-gl.sh
-          grep -o "Dplatforms=[a-z]*" scripts/build-mesa-gl.sh
+          grep -o "Dplatforms=[a-z]*" scripts/build-mesa-gl.sh || true
           bash scripts/build-mesa-gl.sh > "$HOME/ps4kit-build/logs/mesa-gl.log" 2>&1 || {
             echo "mesa-gl 失败，末尾："; tail -50 "$HOME/ps4kit-build/logs/mesa-gl.log"
             grep -nE "error:|FAILED" "$HOME/ps4kit-build/logs/mesa-gl.log" | head -25; exit 1; }
           tail -3 "$HOME/ps4kit-build/logs/mesa-gl.log"
           B="$HOME/wineps4-build/build/mesa-gl"
-          for f in src/egl/libEGL.a src/gallium/drivers/zink/libzink.a src/mesa/libmesa.a src/amd/vulkan/libvulkan_radeon.a; do
+          if [ ! -f "$B/src/egl/libEGL.a" ]; then
+            echo "没有 libEGL.a —— 看 meson 实际生效的选项："
+            "$PSB/mesa-venv/bin/meson" configure "$B" 2>/dev/null | grep -iE "^(egl|platforms|gallium-drivers|glx|opengl|gles|dri)" || true
+            echo "--- ninja 里有没有 egl 目标"
+            grep -o "src/egl/[a-zA-Z0-9_.]*\.a" "$B/build.ninja" | sort -u | head
+            exit 1
+          fi
+          for f in src/gallium/drivers/zink/libzink.a src/mesa/libmesa.a src/amd/vulkan/libvulkan_radeon.a; do
             [ -f "$B/$f" ] || { echo "缺 $f"; exit 1; }
           done
           ls -l "$B/src/egl/libEGL.a"
