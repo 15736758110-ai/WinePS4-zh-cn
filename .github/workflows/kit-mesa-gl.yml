@@ -1,0 +1,141 @@
+name: Kit mesa-gl (step 2c)
+
+# 第 2 步（c）：Mesa 的 OpenGL 那半 —— 静态 EGL（surfaceless）+ desktop GL on Zink，
+# 跑在 kit 的 RADV 上。上游原本是在 kit 的 Mesa 上 cherry-pick OrbisWeb 的 wisp-egl 分支，
+# 而那条分支在公开仓库已不存在，所以这里直接用 kit 的 Mesa 源码（含 35 个 PS4 补丁）
+# 自己编 zink + egl，能编通就成；编不通就把缺的 Zink 入口补丁单独写。
+# 依赖 step 2a 的 sysroot 与 step 2b 存下的 Mesa 源码缓存。
+
+on:
+  workflow_dispatch:
+    inputs:
+      jobs:
+        default: '4'
+
+jobs:
+  mesa-gl:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: 磁盘基线
+        run: df -h / | tail -1
+
+      - name: 取回 sysroot 与 freetype
+        uses: actions/cache@v4
+        with:
+          path: |
+            /home/runner/ps4kit-build/sysroot
+            /home/runner/wineps4-build/freetype
+          key: ps4-sysroot-libcxx21-zlib-openssl-ft-v3
+
+      - name: 取回 Mesa 源码（ps4-kit 分支，35 个补丁已在提交里）
+        uses: actions/cache@v4
+        with:
+          path: /home/runner/ps4kit-build/src/mesa
+          key: mesa-26.0.8-src-v1
+
+      - name: 确认前置都在
+        run: |
+          ls -l /home/runner/ps4kit-build/sysroot/lib/libz.a
+          git -C /home/runner/ps4kit-build/src/mesa log --oneline -1 || {
+            echo "没有 Mesa 源码缓存，先跑 Kit mesa (step 2b)"; exit 1; }
+          git -C /home/runner/ps4kit-build/src/mesa log --oneline ps4-kit -1
+
+      - name: 宿主依赖
+        run: |
+          set -e
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq wget curl xz-utils build-essential pkg-config cmake ninja-build \
+            python3-venv python3-pip glslang-tools libxml2-dev libdrm-dev libudev-dev libexpat1-dev
+          wget -q https://apt.llvm.org/llvm.sh -O /tmp/llvm.sh && chmod +x /tmp/llvm.sh
+          sudo /tmp/llvm.sh 21 >/tmp/llvm.log 2>&1 || { tail -20 /tmp/llvm.log; exit 1; }
+          clang-21 --version | head -1
+
+      - name: OpenOrbis + ps4-kit
+        run: |
+          set -e
+          if [ ! -d /opt/pacbrew/ps4/openorbis/include ]; then
+            curl -fL --retry 3 -o /tmp/oo.tar.gz \
+              https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.4/toolchain-llvm-18.tar.gz
+            sudo mkdir -p /opt/pacbrew/ps4
+            sudo tar xzf /tmp/oo.tar.gz -C /tmp
+            sudo mv /tmp/OpenOrbis/PS4Toolchain /opt/pacbrew/ps4/openorbis
+          fi
+          sudo mkdir -p /opt/pacbrew/ps4/openorbis/cmake
+          sudo cp ci/ps4.cmake /opt/pacbrew/ps4/openorbis/cmake/ps4.cmake
+          for pair in "clang:clang-21" "clang++:clang++-21" "ld.lld:ld.lld-21" "llvm-ar:llvm-ar-21" "llvm-ranlib:llvm-ranlib-21" "llvm-strip:llvm-strip-21"; do
+            link="${pair%%:*}"; target="${pair##*:}"
+            command -v "$target" >/dev/null && sudo ln -sf "$(command -v "$target")" "/opt/pacbrew/ps4/openorbis/bin/$link"
+          done
+          rm -rf "$HOME/ps4-kit"
+          git clone -q https://github.com/iHaiDeeZ/ps4-kit.git "$HOME/ps4-kit"
+          git -C "$HOME/ps4-kit" checkout -q d01df4b
+          chmod +x "$HOME/ps4-kit"/toolchain/*.sh "$HOME/ps4-kit"/gpu/*.sh "$HOME/ps4-kit"/scripts/*.sh 2>/dev/null || true
+          mkdir -p "$HOME/ps4kit-build"/{build,out,logs,oelf,host-tools/bin} "$HOME/wineps4-build"
+          git -C "$HOME/ps4-kit" log --oneline -1
+
+      - name: 宿主工具 + libdrm + 交叉文件（只跑 build-mesa.sh 的 setup 段）
+        run: |
+          set -e
+          source "$HOME/ps4-kit/toolchain/env.sh"
+          cd "$HOME/ps4-kit"
+          sed -n '1,/^# --- configure + build ---$/p' gpu/build-mesa.sh | grep -v '^# --- configure + build ---$' > /tmp/mesa-setup-part.sh
+          bash /tmp/mesa-setup-part.sh
+          ls -l "$PSB/mesa-ps4-cross.ini" "$PSB/mesa-venv/bin/meson"
+
+      - name: 建 mesa-gl 工作树（从 ps4-kit 分支开出来）
+        run: |
+          set -e
+          source "$HOME/ps4-kit/toolchain/env.sh"
+          SRC="$HOME/wineps4-build/src/mesa-gl"
+          if [ -d "$SRC" ]; then git -C "$PSB/src/mesa" worktree remove --force "$SRC" || rm -rf "$SRC"; fi
+          git -C "$PSB/src/mesa" worktree add -b wineps4-gl "$SRC" ps4-kit
+          # 同一处 qsort_s 误判（kit 的 radv 构建里我们是改工作树过的，工作树是干净的，要再来一次）
+          sed -i -e 's/^#elif HAVE_QSORT_S$/#elif 0 \/* WinePS4 CI *\//' \
+                 -e 's/^#if HAVE_QSORT_S$/#if 0 \/* WinePS4 CI *\//' \
+            "$SRC/src/util/u_qsort.h"
+          git -C "$SRC" diff --stat
+          git -C "$SRC" log --oneline ps4-kit -1
+
+      - name: 编 mesa-gl（EGL + Zink + RADV 静态库）
+        run: |
+          set -e
+          source "$HOME/ps4-kit/toolchain/env.sh"
+          cd "$HOME/WinePS4-zh-cn" 2>/dev/null || cd "$GITHUB_WORKSPACE"
+          bash scripts/build-mesa-gl.sh > "$HOME/ps4kit-build/logs/mesa-gl.log" 2>&1 || {
+            echo "mesa-gl 构建失败，末尾："; tail -50 "$HOME/ps4kit-build/logs/mesa-gl.log"
+            echo "--- 关键错误"
+            grep -nE "error:|FAILED|ERROR" "$HOME/ps4kit-build/logs/mesa-gl.log" | head -25
+            exit 1; }
+          tail -3 "$HOME/ps4kit-build/logs/mesa-gl.log"
+
+      - name: 清点产物
+        if: always()
+        run: |
+          B="$HOME/wineps4-build/build/mesa-gl"
+          du -sh "$B" 2>/dev/null || true
+          ls "$B"/src/egl/libEGL.a "$B"/src/gallium/drivers/zink/libzink.a "$B"/src/mesa/libmesa.a 2>/dev/null || true
+          df -h / | tail -1
+
+      - name: 汇总日志
+        if: always()
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/ci-logs"
+          cp "$HOME"/ps4kit-build/logs/*.log "$GITHUB_WORKSPACE/ci-logs/" 2>/dev/null || true
+
+      - name: 上传 mesa-gl 产物
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mesa-gl
+          path: /home/runner/wineps4-build/build/mesa-gl
+          retention-days: 7
+
+      - name: 上传日志
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mesa-gl-logs
+          path: ${{ github.workspace }}/ci-logs
+          retention-days: 7
+          if-no-files-found: warn
