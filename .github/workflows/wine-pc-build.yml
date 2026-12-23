@@ -114,13 +114,21 @@ jobs:
           df -h /
           du -sh "$WORK"/* 2>/dev/null | sort -h | tail -6
 
+      - name: 汇总日志到工作区
+        if: always()
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/ci-logs"
+          for d in /mnt/wine-build/build/wine-wow64 "$GITHUB_WORKSPACE/../wine-build/build/wine-wow64"; do
+            [ -d "$d" ] || continue
+            cp -f "$d"/*.log "$GITHUB_WORKSPACE/ci-logs/" 2>/dev/null || true
+          done
+          ls -l "$GITHUB_WORKSPACE/ci-logs" || true
+
       - name: 保存日志与诊断
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: wine-pc-build-logs
-          path: |
-            /mnt/wine-build/build/wine-wow64/*.log
-            ${{ github.workspace }}/../wine-build/build/wine-wow64/*.log
+          path: ${{ github.workspace }}/ci-logs
           if-no-files-found: warn
           retention-days: 7
