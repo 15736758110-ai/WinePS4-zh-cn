@@ -72,27 +72,28 @@ jobs:
           key: mesa-26.0.8-src-v1
           save-always: true
 
-      - name: Mesa 源码里对 PS4 头差异的两处就地修正
-        run: |
-          set -e
-          S="$HOME/ps4kit-build/src/mesa"
-          [ -d "$S" ] || { echo "Mesa 源码还没 clone（先跑一次本工作流把源码缓存起来）"; exit 1; }
-          # meson 的 qsort_s 检测在 OpenOrbis 头下会误判为有，PS4 的 musl 实际没有这个函数
-          sed -i 's/^#if HAVE_QSORT_S$/#if 0 \/* WinePS4 CI: PS4 头里没有 qsort_s *\//' "$S/src/util/u_qsort.h"
-          grep -n "qsort_s" "$S/src/util/u_qsort.h" | head -3
-
       - name: 编 Mesa（RADV，PS4 系列补丁）
         run: |
           set -e
           source "$HOME/ps4-kit/toolchain/env.sh"
           cd "$HOME/ps4-kit"
-          bash gpu/build-mesa.sh > "$PSB/logs/mesa.log" 2>&1 || {
-            echo "Mesa 构建失败，末尾日志："
-            tail -60 "$PSB/logs/mesa.log"
-            echo "--- 关键错误"
-            grep -nE "error:|FAILED|meson.build:[0-9]+:[0-9]+: ERROR" "$PSB/logs/mesa.log" | head -20
-            exit 1
-          }
+          # 第一遍大概率在 u_qsort.h 挂：meson 的 qsort_s 检测在 OpenOrbis 头下误判为有。
+          # 这一遍同时把 Mesa 源码 clone + 打上 kit 的 35 个补丁（缓存也在这里生成），
+          # 挂掉后把该行改掉再跑一遍，源码树已在、不会再重下 1 GB。
+          if ! bash gpu/build-mesa.sh > "$PSB/logs/mesa.log" 2>&1; then
+            echo "第一遍没过，看是不是 qsort_s："
+            grep -nE "qsort_s|error:" "$PSB/logs/mesa.log" | head -5
+            sed -i 's/^#if HAVE_QSORT_S$/#if 0 \/* WinePS4 CI: PS4 头里没有 qsort_s *\//' \
+              "$PSB/src/mesa/src/util/u_qsort.h"
+            grep -n "qsort_s" "$PSB/src/mesa/src/util/u_qsort.h" | head -3
+            bash gpu/build-mesa.sh >> "$PSB/logs/mesa.log" 2>&1 || {
+              echo "Mesa 构建失败，末尾日志："
+              tail -60 "$PSB/logs/mesa.log"
+              echo "--- 关键错误"
+              grep -nE "error:|FAILED|meson.build:[0-9]+:[0-9]+: ERROR" "$PSB/logs/mesa.log" | head -20
+              exit 1
+            }
+          fi
           tail -5 "$PSB/logs/mesa.log"
 
       - name: 清点产物
