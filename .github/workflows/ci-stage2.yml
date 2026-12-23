@@ -212,32 +212,28 @@ jobs:
         run: |
           set -e
           source "$HOME/ps4-kit/toolchain/env.sh"
-          cd "$GITHUB_WORKSPACE"
-          # kit 的 Mesa 树里没有 ps4-gl 这个 meson 选项（那是 OrbisWeb 补丁加的），去掉再配
-          sed -i 's/ -Dps4-gl=false//' scripts/build-mesa-gl.sh
-          grep -o "Dplatforms=[a-z]*" scripts/build-mesa-gl.sh || true
-          bash scripts/build-mesa-gl.sh > "$HOME/ps4kit-build/logs/mesa-gl.log" 2>&1 || {
-            echo "mesa-gl 失败，末尾："; tail -50 "$HOME/ps4kit-build/logs/mesa-gl.log"
-            grep -nE "error:|FAILED" "$HOME/ps4kit-build/logs/mesa-gl.log" | head -25; exit 1; }
-          tail -3 "$HOME/ps4kit-build/logs/mesa-gl.log"
+          SRC="$HOME/wineps4-build/src/mesa-gl"
           B="$HOME/wineps4-build/build/mesa-gl"
-          if [ ! -f "$B/src/egl/libEGL.a" ]; then
-            echo "没有 libEGL.a —— 诊断："
-            echo "--- setup 日志尾部"
-            tail -30 "$B.setup.log" 2>/dev/null
-            echo "--- meson 实际选项（egl/platforms/gallium/glx）"
-            "$PSB/mesa-venv/bin/meson" configure "$B" 2>&1 | grep -iE "egl|platforms|gallium|glx|opengl|gles|default_library" | head -25 || true
-            echo "--- intro-buildoptions 关键值"
-            python3 -c "import json,sys;o={d['name']:d['value'] for d in json.load(open(sys.argv[1]))};print({k:o.get(k) for k in ('egl','gles2','opengl','glx','platforms','gallium-drivers','vulkan-drivers','llvm','egl-native-platform','default_library')})" "$B/meson-info/intro-buildoptions.json" 2>&1 | head -5 || true
-            echo "--- build.ninja 里 egl 出现次数 / .a 目标"
-            grep -c egl "$B/build.ninja" || true
-            grep -o "src/[a-z0-9_/]*lib[a-zA-Z0-9_]*\.a" "$B/build.ninja" | sort -u | head -25 || true
-            exit 1
-          fi
-          for f in src/gallium/drivers/zink/libzink.a src/mesa/libmesa.a src/amd/vulkan/libvulkan_radeon.a; do
-            [ -f "$B/$f" ] || { echo "缺 $f"; exit 1; }
-          done
-          ls -l "$B/src/egl/libEGL.a"
+          export PATH="$PSB/host-tools/bin:$PSB/mesa-venv/bin:$PATH"
+          # 不用 scripts/build-mesa-gl.sh 的“只编 .a 目标”筛选：那样编不出 EGL / dri 目标。
+          # 按它的 meson 参数自己配，然后 ninja 全量编。
+          meson setup "$B" "$SRC" -Dbuildtype=release -Db_ndebug=true -Ddefault_library=static \
+            -Dvulkan-drivers=amd -Dgallium-drivers=zink -Dllvm=disabled -Damd-use-llvm=false \
+            -Dopengl=true -Dgles1=disabled -Dgles2=enabled -Dglx=disabled -Degl=enabled -Dgbm=disabled \
+            -Dglvnd=disabled -Dzstd=disabled -Dexpat=disabled -Dxmlconfig=disabled -Dvalgrind=disabled \
+            -Dlibunwind=disabled -Dlmsensors=disabled -Dbuild-tests=false -Dshader-cache=enabled \
+            -Dvulkan-layers= -Dtools= -Dvideo-codecs= -Dspirv-tools=disabled -Dperfetto=false -Dselinux=false \
+            -Dgallium-va=disabled -Dgallium-rusticl=false -Dgallium-extra-hud=false \
+            -Dradv-build-id="$(git -C "$SRC" rev-parse HEAD | sha1sum | cut -c1-40)" \
+            --cross-file="$PSB/mesa-ps4-cross.ini" > "$B.setup.log" 2>&1 || { tail -40 "$B.setup.log"; exit 1; }
+          echo "--- 配置完看 EGL / dri 目标在不在"
+          grep -o "src/egl/libEGL\.a" "$B/build.ninja" | head -1 || echo "build.ninja 里没有 src/egl/libEGL.a"
+          grep -o "src/gallium/targets/dri/libgallium-[0-9.]*\.a" "$B/build.ninja" | head -1 || echo "没有 dri 目标"
+          ninja -C "$B" -j"${JOBS:-4}" > "$B.build.log" 2>&1 || {
+            echo "mesa-gl 失败，末尾："; tail -40 "$B.build.log"
+            grep -nE "error:|FAILED" "$B.build.log" | head -25; exit 1; }
+          test -f "$B/src/egl/libEGL.a" || { echo "编完还是没 libEGL.a"; ls "$B/src" | head; exit 1; }
+          ls -l "$B/src/egl/libEGL.a" "$B/src/gallium/drivers/zink/libzink.a" "$B/src/mesa/libmesa.a"
           cd "$HOME/wineps4-build/build"
           tar -I 'zstd -10 -T0' -cf /tmp/mesa-gl.tar.zst mesa-gl
           ls -lh /tmp/mesa-gl.tar.zst
