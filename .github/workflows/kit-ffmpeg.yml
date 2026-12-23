@@ -1,0 +1,128 @@
+name: Kit ffmpeg (step 3)
+
+# 第 3 步：WinePS4 的两套静态 FFmpeg（官方 7.1.1 源 + scripts/ffmpeg-media.patch）
+#   media：全量镜像用 —— 图片解码 + 游戏片头影片的解码器/解复用器
+#   img  ：lite 镜像用 —— 只有图片解码器
+# 脚本原本假设 $HOME/rpcs3-build/src/deps/ffmpeg（RPCS3 移植树），这里用官方 7.1.1 + 软链顶替。
+
+on:
+  workflow_dispatch:
+    inputs:
+      jobs:
+        default: '4'
+
+jobs:
+  ffmpeg:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: 磁盘基线
+        run: df -h / | tail -1
+
+      - name: 取回 sysroot 与 freetype
+        uses: actions/cache@v4
+        with:
+          path: |
+            /home/runner/ps4kit-build/sysroot
+            /home/runner/wineps4-build/freetype
+          key: ps4-sysroot-libcxx21-zlib-openssl-ft-v3
+
+      - name: 确认 sysroot 在里面
+        run: ls -l /home/runner/ps4kit-build/sysroot/lib/libz.a /home/runner/ps4kit-build/sysroot/lib/libc++.a
+
+      - name: 宿主依赖
+        run: |
+          set -e
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq wget curl xz-utils build-essential pkg-config cmake ninja-build \
+            python3-venv python3-pip nasm libxml2-dev libdrm-dev libudev-dev libexpat1-dev
+          wget -q https://apt.llvm.org/llvm.sh -O /tmp/llvm.sh && chmod +x /tmp/llvm.sh
+          sudo /tmp/llvm.sh 21 >/tmp/llvm.log 2>&1 || { tail -20 /tmp/llvm.log; exit 1; }
+          clang-21 --version | head -1
+
+      - name: OpenOrbis + ps4-kit
+        run: |
+          set -e
+          if [ ! -d /opt/pacbrew/ps4/openorbis/include ]; then
+            curl -fL --retry 3 -o /tmp/oo.tar.gz \
+              https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.4/toolchain-llvm-18.tar.gz
+            sudo mkdir -p /opt/pacbrew/ps4
+            sudo tar xzf /tmp/oo.tar.gz -C /tmp
+            sudo mv /tmp/OpenOrbis/PS4Toolchain /opt/pacbrew/ps4/openorbis
+          fi
+          rm -rf "$HOME/ps4-kit"
+          git clone -q https://github.com/iHaiDeeZ/ps4-kit.git "$HOME/ps4-kit"
+          git -C "$HOME/ps4-kit" checkout -q d01df4b
+          chmod +x "$HOME/ps4-kit"/toolchain/*.sh "$HOME/ps4-kit"/gpu/*.sh "$HOME/ps4-kit"/scripts/*.sh 2>/dev/null || true
+          mkdir -p "$HOME/ps4kit-build"/{build,out,logs}
+
+      - name: 备源树（官方 FFmpeg 7.1.1 顶替 RPCS3 的树）
+        run: |
+          set -e
+          mkdir -p "$HOME/rpcs3-build/src/deps"
+          if [ ! -d "$HOME/rpcs3-build/src/deps/ffmpeg" ]; then
+            curl -fL --retry 3 -o /tmp/ffmpeg.tar.xz https://ffmpeg.org/releases/ffmpeg-7.1.1.tar.xz || \
+            curl -fL --retry 3 -o /tmp/ffmpeg.tar.xz https://github.com/FFmpeg/FFmpeg/archive/refs/tags/n7.1.1.tar.gz
+            mkdir -p /tmp/ffx && tar xf /tmp/ffmpeg.tar.xz -C /tmp/ffx
+            d="$(find /tmp/ffx -maxdepth 1 -mindepth 1 -type d | head -1)"
+            mv "$d" "$HOME/rpcs3-build/src/deps/ffmpeg"
+          fi
+          ls "$HOME/rpcs3-build/src/deps/ffmpeg" | head -5
+          grep -n "LIBAVUTIL_VERSION_MAJOR" "$HOME/rpcs3-build/src/deps/ffmpeg/libavutil/version_major.h"
+          # img 脚本写死 $HOME/rpcs3/toolchain/bin，软链到 kit 的工具链
+          mkdir -p "$HOME/rpcs3/toolchain"
+          ln -sfn "$HOME/ps4-kit/toolchain/bin" "$HOME/rpcs3/toolchain/bin"
+          ls "$HOME/rpcs3/toolchain/bin" | head
+
+      - name: 编 media 版（全量镜像用）
+        run: |
+          set -e
+          source "$HOME/ps4-kit/toolchain/env.sh"
+          cd "$GITHUB_WORKSPACE"
+          bash scripts/build-ffmpeg-media.sh || {
+            echo "=== 补丁日志"; tail -20 "$HOME/wineps4-build/ffmpeg-media-patch.log" 2>/dev/null
+            echo "=== configure 尾部"; tail -30 "$HOME/wineps4-build/ffmpeg-media-configure.log" 2>/dev/null
+            echo "=== build 尾部"; tail -40 "$HOME/wineps4-build/ffmpeg-media-build.log" 2>/dev/null
+            exit 1; }
+
+      - name: 编 img 版（lite 镜像用）
+        run: |
+          set -e
+          source "$HOME/ps4-kit/toolchain/env.sh"
+          cd "$GITHUB_WORKSPACE"
+          bash scripts/build-ffmpeg-img.sh || {
+            echo "=== configure 尾部"; tail -30 "$HOME/wineps4-build/ffmpeg-img-configure.log" 2>/dev/null
+            echo "=== build 尾部"; tail -40 "$HOME/wineps4-build/ffmpeg-img-build.log" 2>/dev/null
+            exit 1; }
+
+      - name: 清点产物
+        if: always()
+        run: |
+          ls -lh "$HOME/wineps4-build/ffmpeg-media/lib" 2>/dev/null || true
+          ls -lh "$HOME/wineps4-build/ffmpeg-img/lib" 2>/dev/null || true
+          df -h / | tail -1
+
+      - name: 汇总日志
+        if: always()
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/ci-logs"
+          cp "$HOME"/wineps4-build/ffmpeg-*.log "$GITHUB_WORKSPACE/ci-logs/" 2>/dev/null || true
+
+      - name: 上传 FFmpeg 产物
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ffmpeg-static
+          path: |
+            /home/runner/wineps4-build/ffmpeg-media
+            /home/runner/wineps4-build/ffmpeg-img
+          retention-days: 7
+
+      - name: 上传日志
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ffmpeg-logs
+          path: ${{ github.workspace }}/ci-logs
+          retention-days: 7
+          if-no-files-found: warn
