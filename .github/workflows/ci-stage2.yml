@@ -223,7 +223,7 @@ jobs:
             "$SRC/src/gallium/targets/dri/meson.build"
           grep -n "libgallium_dri = " "$SRC/src/gallium/targets/dri/meson.build"
           # EGL 同理：上游写成 shared_library，交叉链接加 -pie 会冲突；app 要的是 libEGL.a
-          sed -i 's/^libegl = shared_library(egl_lib_name,/libegl = static_library(egl_lib_name,/' \
+          sed -i 's/^libegl = shared_library($/libegl = static_library(/' \
             "$SRC/src/egl/meson.build"
           grep -n "libegl = " "$SRC/src/egl/meson.build"
           meson setup "$B" "$SRC" -Dbuildtype=release -Db_ndebug=true -Ddefault_library=static \
