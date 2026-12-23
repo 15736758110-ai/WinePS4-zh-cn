@@ -217,6 +217,11 @@ jobs:
           export PATH="$PSB/host-tools/bin:$PSB/mesa-venv/bin:$PATH"
           # 不用 scripts/build-mesa-gl.sh 的“只编 .a 目标”筛选：那样编不出 EGL / dri 目标。
           # 按它的 meson 参数自己配，然后 ninja 全量编。
+          # dri 目标被上游写死成 shared_library，交叉文件里带 -pie，ld.lld 拒绝 -shared+-pie；
+          # 而且 app/CMakeLists.txt 要的就是静态 libgallium-<ver>.a，直接改成 static_library
+          sed -i 's/^libgallium_dri = shared_library($/libgallium_dri = static_library(/' \
+            "$SRC/src/gallium/targets/dri/meson.build"
+          grep -n "libgallium_dri = " "$SRC/src/gallium/targets/dri/meson.build"
           meson setup "$B" "$SRC" -Dbuildtype=release -Db_ndebug=true -Ddefault_library=static \
             -Dvulkan-drivers=amd -Dgallium-drivers=zink -Dplatforms= -Dllvm=disabled -Damd-use-llvm=false \
             -Dopengl=true -Dgles1=disabled -Dgles2=enabled -Dglx=disabled -Degl=enabled -Dgbm=disabled \
