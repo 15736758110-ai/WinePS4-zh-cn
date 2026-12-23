@@ -218,7 +218,7 @@ jobs:
           # 不用 scripts/build-mesa-gl.sh 的“只编 .a 目标”筛选：那样编不出 EGL / dri 目标。
           # 按它的 meson 参数自己配，然后 ninja 全量编。
           meson setup "$B" "$SRC" -Dbuildtype=release -Db_ndebug=true -Ddefault_library=static \
-            -Dvulkan-drivers=amd -Dgallium-drivers=zink -Dllvm=disabled -Damd-use-llvm=false \
+            -Dvulkan-drivers=amd -Dgallium-drivers=zink -Dplatforms= -Dllvm=disabled -Damd-use-llvm=false \
             -Dopengl=true -Dgles1=disabled -Dgles2=enabled -Dglx=disabled -Degl=enabled -Dgbm=disabled \
             -Dglvnd=disabled -Dzstd=disabled -Dexpat=disabled -Dxmlconfig=disabled -Dvalgrind=disabled \
             -Dlibunwind=disabled -Dlmsensors=disabled -Dbuild-tests=false -Dshader-cache=enabled \
