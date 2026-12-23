@@ -234,7 +234,10 @@ jobs:
           echo "--- 配置完看 EGL / dri 目标在不在"
           grep -o "src/egl/libEGL\.a" "$B/build.ninja" | head -1 || echo "build.ninja 里没有 src/egl/libEGL.a"
           grep -o "src/gallium/targets/dri/libgallium-[0-9.]*\.a" "$B/build.ninja" | head -1 || echo "没有 dri 目标"
-          ninja -C "$B" -j"${JOBS:-4}" > "$B.build.log" 2>&1 || {
+          # 只编静态库：Mesa 的 tools（ac_ib_parser 等）在 PS4 上链不出来（C11 线程符号与 libc 重复）
+          ninja -C "$B" -t targets all | cut -d: -f1 | grep '\.a$' | grep -vE '/tests?/|gtest' | sort -u > "$B/.libs"
+          wc -l < "$B/.libs"
+          ninja -C "$B" -j"${JOBS:-4}" $(cat "$B/.libs") > "$B.build.log" 2>&1 || {
             echo "mesa-gl 失败，末尾："; tail -40 "$B.build.log"
             grep -nE "error:|FAILED" "$B.build.log" | head -25; exit 1; }
           test -f "$B/src/egl/libEGL.a" || { echo "编完还是没 libEGL.a"; ls "$B/src" | head; exit 1; }
