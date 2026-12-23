@@ -5617,7 +5617,7 @@ new file mode 100755
 index 0000000..cb6ef6f
 --- /dev/null
 +++ b/dlls/wineps4.drv/vulkan.c
-@@ -0,0 +1,198 @@
+@@ -0,0 +1,207 @@
 +/*
 + * wineps4.drv's Vulkan (WinePS4): programs' Vulkan, and Direct3D through DXVK, on the PS4's GPU (RADV, linked into
 + * the app), shown in their windows on the desktop
@@ -5659,6 +5659,15 @@ index 0000000..cb6ef6f
 +extern void ps4kit_set_window_present( void (*hook)( unsigned long long surface, const void *pixels, unsigned width,
 +                                                     unsigned height, unsigned row_bytes, int bgra ) );
 +extern void ps4kit_set_log( void (*log)( const char *line ) );
++
++#ifndef __PS4__
++/* PC 侧构建既没有 ps4-kit，也没有 PS4 的命名共享内存：这个 unix 半身只在 PS4 上跑（eboot 里由 port/ps4_wine_port.c 提供）*/
++int ps4_named_shm( const char *name, unsigned long long size ) { (void)name; (void)size; return -1; }
++void ps4_named_shm_unlink( const char *name ) { (void)name; }
++void ps4kit_set_window_present( void (*hook)( unsigned long long surface, const void *pixels, unsigned width,
++                                              unsigned height, unsigned row_bytes, int bgra ) ) { (void)hook; }
++void ps4kit_set_log( void (*log)( const char *line ) ) { (void)log; }
++#endif
 +
 +/* Settings > Diagnostics > Vulkan log (WINEPS4_VULKAN_LOG=0: none) */
 +static void vulkan_log( const char *line )
