@@ -281,6 +281,22 @@ jobs:
           [ -n "$DRI_T" ] && ninja -C "$B" -j"${JOBS:-4}" "$DRI_T" >> "$B.build.log" 2>&1 || {
             echo "DRI 静态库没编出来"; grep -nE "error:|FAILED" "$B.build.log" | head -10; }
           ls -l "$B"/src/gallium/targets/dri/*.a 2>/dev/null || echo "仍然没有 DRI 的 .a"
+          # 兜底：mesa 的 targets/dri 在 -Dplatforms= 为空时 with_dri=false，subdir('dri') 根本没进，
+          # build.ninja 里不存在该目标。但 .so.p 里已编好 dri_target.c.o，
+          # 直接 ar 成 app/CMakeLists 要的 libgallium-26.0.8.a（其余符号由 libgallium.a / libmesa.a 提供）
+          D="$B/src/gallium/targets/dri"
+          if [ ! -f "$D/libgallium-26.0.8.a" ]; then
+            OBJ=$(ls "$D"/libgallium-26.0.8.so.p/dri_target.c.o 2>/dev/null | head -1 || true)
+            if [ -n "$OBJ" ]; then
+              PSB="$HOME/ps4kit-build"
+              AR_BIN=$(command -v llvm-ar-21 || command -v llvm-ar || command -v ar)
+              "$AR_BIN" rcs "$D/libgallium-26.0.8.a" "$OBJ"
+              echo "ar 兜底：用 $(basename "$OBJ") 打了 libgallium-26.0.8.a（$AR_BIN）"
+            else
+              echo "连 dri_target.c.o 都没有，dri 目录内容："; ls -l "$D" || true
+            fi
+          fi
+          ls -l "$D"/libgallium-26.0.8.a 2>/dev/null || echo "最终仍无 DRI 的 .a"
           if [ -f "$B/src/egl/libEGL.a" ]; then echo "EGL 有了"; else echo "警告：没有 libEGL.a，GL 那半可能仍是缺的"; ls -l "$B/src/egl" | head; fi
           ls -l "$B/src/egl/libEGL.a" "$B/src/gallium/drivers/zink/libzink.a" "$B/src/mesa/libmesa.a" || true
           cd "$HOME/wineps4-build/build"

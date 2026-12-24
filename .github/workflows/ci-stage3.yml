@@ -110,19 +110,22 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: 补编 DRI 静态库（资产里只有 .so.p，没有 libgallium-26.0.8.a）
+      - name: 补 DRI 静态库（缺 libgallium-26.0.8.a 就用 .so.p 里的 dri_target.c.o 直接 ar 出来）
         run: |
           set -e
           D="$HOME/wineps4-build/build/mesa-gl/src/gallium/targets/dri"
-          if [ -f "$D/libgallium-26.0.8.a" ]; then echo "已经有了"; exit 0; fi
-          source "$HOME/ps4-kit/toolchain/env.sh"
-          bash "$HOME/ps4-kit/gpu/ci-setup-part.sh" > /tmp/mesa-setup.log 2>&1 || { tail -30 /tmp/mesa-setup.log; exit 1; }
-          cd "$HOME/wineps4-build/build/mesa-gl"
-          grep -n "^libgallium_dri = " "$HOME/wineps4-build/src/mesa-gl/src/gallium/targets/dri/meson.build" | head -2
-          ninja -t targets all 2>/dev/null | grep -o "src/gallium/targets/dri/libgallium[^:]*\.a" | sort -u | head -3
-          ninja -j"$JOBS" src/gallium/targets/dri/libgallium-26.0.8.a || {
-            echo "=== 补编失败（不致命，交给 build.sh 报缺件）"; ninja -t targets all 2>/dev/null | grep "targets/dri" | head -10 || true; }
+          if [ -f "$D/libgallium-26.0.8.a" ]; then echo "资产里已经带了，跳过"; exit 0; fi
+          echo "--- dri 目录现状："; ls -l "$D" || true
+          OBJ=$(ls "$D"/libgallium-26.0.8.so.p/dri_target.c.o 2>/dev/null | head -1 || true)
+          if [ -z "$OBJ" ]; then
+            OBJ=$(find "$HOME/wineps4-build/build/mesa-gl" -name 'dri_target.c.o' 2>/dev/null | head -1 || true)
+          fi
+          if [ -z "$OBJ" ]; then echo "找不到 dri_target.c.o，无法补齐"; find "$D" -name '*.o' | head -5 || true; exit 1; fi
+          AR_BIN=$(command -v llvm-ar-21 || command -v llvm-ar || command -v ar)
+          "$AR_BIN" rcs "$D/libgallium-26.0.8.a" "$OBJ"
+          echo "已用 $AR_BIN 打包：$(basename "$OBJ") -> libgallium-26.0.8.a"
           ls -l "$D/libgallium-26.0.8.a"
+          nm -g --defined-only "$D/libgallium-26.0.8.a" 2>/dev/null | head -8 || true
 
       - name: 取 FFmpeg 两套静态库（stage2 的 artifact）
         run: |
