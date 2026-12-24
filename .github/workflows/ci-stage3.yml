@@ -247,10 +247,10 @@ jobs:
           set -e -o pipefail
           export WINEPS4_VERSION="$WINEPS4_VERSION"
           bash app/build.sh all || {
-            echo "=== configure"; tail -30 "$HOME/wineps4-build/logs/wineps4-configure.log" 2>/dev/null || true
-            echo "=== build"; grep -E "error|undefined" "$HOME/wineps4-build/logs/wineps4-build.log" 2>/dev/null | head -30 || true
-            tail -30 "$HOME/wineps4-build/logs/wineps4-build.log" 2>/dev/null || true
-            echo "=== launcher"; tail -20 "$HOME/wineps4-build/logs/wineps4-launcher-build.log" 2>/dev/null || true
+            echo "=== configure"; tail -30 "$HOME/ps4kit-build/logs/wineps4-configure.log" 2>/dev/null || true
+            echo "=== build"; grep -E "error|undefined" "$HOME/ps4kit-build/logs/wineps4-build.log" 2>/dev/null | head -30 || true
+            tail -30 "$HOME/ps4kit-build/logs/wineps4-build.log" 2>/dev/null || true
+            echo "=== launcher"; tail -20 "$HOME/ps4kit-build/logs/wineps4-launcher-build.log" 2>/dev/null || true
             exit 1; }
 
       - name: 出 PKG
@@ -291,6 +291,7 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/ci-logs"
           cp "$HOME"/wine-ps4-build/logs/*.log "$GITHUB_WORKSPACE/ci-logs/" 2>/dev/null || true
           cp "$HOME"/wineps4-build/logs/*.log "$GITHUB_WORKSPACE/ci-logs/" 2>/dev/null || true
+          cp "$HOME"/ps4kit-build/logs/*.log "$GITHUB_WORKSPACE/ci-logs/" 2>/dev/null || true
 
       - name: 上传日志
         if: always()
