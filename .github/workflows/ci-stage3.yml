@@ -110,9 +110,16 @@ jobs:
           rm -rf /tmp/s2
           gh run download "$STAGE2_RUN" -R "$GITHUB_REPOSITORY" -n stage2-libs -D /tmp/s2
           ls /tmp/s2
+          # artifact 会保留绝对路径，先按 home/runner/... 找，找不到再按平铺找
+          SRC=/tmp/s2/home/runner/wineps4-build
+          [ -d "$SRC" ] || SRC=/tmp/s2
           for d in ffmpeg-media ffmpeg-img; do
-            if [ -d "/tmp/s2/$d" ]; then cp -a "/tmp/s2/$d" "$HOME/wineps4-build/"; fi
+            if [ -d "$SRC/$d" ]; then
+              rm -rf "$HOME/wineps4-build/$d"
+              cp -a "$SRC/$d" "$HOME/wineps4-build/"
+            fi
           done
+          test -f "$HOME/wineps4-build/ffmpeg-media/lib/libavformat.a" || { echo "ffmpeg-media 缺 libavformat.a"; exit 1; }
           ls -l "$HOME/wineps4-build/ffmpeg-media/lib"/*.a | head -3
           ls -l "$HOME/wineps4-build/ffmpeg-img/lib"/*.a | head -3
         env:
