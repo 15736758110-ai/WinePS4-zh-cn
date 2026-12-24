@@ -137,8 +137,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: 取 Wine 11.0 源码并打 PS4 补丁
-        if: steps.hw.outputs.hit != 'true'
+      - name: 取 Wine 11.0 源码并打 PS4 补丁（无论是否复用 host wine 都要有源码树）
         run: |
           set -e
           WORK="$HOME/wine-ps4-build"
