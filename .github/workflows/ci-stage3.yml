@@ -101,6 +101,12 @@ jobs:
           mkdir -p "$HOME/wineps4-build/build"
           tar -I zstd -xf /tmp/mesa-gl.tar.zst -C "$HOME/wineps4-build/build"
           ls -l "$HOME/wineps4-build/build/mesa-gl/src/egl/libEGL.a"
+          D="$HOME/wineps4-build/build/mesa-gl/src/gallium/targets/dri"
+          echo "--- dri 目录实际产物："; ls -l "$D" 2>/dev/null || true
+          if [ ! -f "$D/libgallium-26.0.8.a" ]; then
+            real="$(ls "$D"/libgallium*.a 2>/dev/null | head -1)"
+            if [ -n "$real" ]; then ln -sf "$(basename "$real")" "$D/libgallium-26.0.8.a"; echo "软链 $(basename "$real") -> libgallium-26.0.8.a"; fi
+          fi
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
