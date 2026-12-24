@@ -225,6 +225,10 @@ jobs:
           sed -i 's/^libgallium_dri = shared_library($/libgallium_dri = static_library(/' \
             "$SRC/src/gallium/targets/dri/meson.build"
           grep -n "libgallium_dri = " "$SRC/src/gallium/targets/dri/meson.build"
+          # static_library 不认 version / soversion / vs_module_defs，否则配置期就报关键字错
+          sed -i '/^  version : gallium_dri_lib_version,$/d; /^  soversion : gallium_dri_lib_soversion,$/d; /^  vs_module_defs :/d; /^  version : dri_version,$/d; /^  soversion : dri_soversion,$/d' \
+            "$SRC/src/gallium/targets/dri/meson.build"
+          sed -n '36,58p' "$SRC/src/gallium/targets/dri/meson.build"
           # EGL 同理：上游写成 shared_library，交叉链接加 -pie 会冲突；app 要的是 libEGL.a
           sed -i 's/^libegl = shared_library($/libegl = static_library(/' \
             "$SRC/src/egl/meson.build"
@@ -264,6 +268,10 @@ jobs:
           ninja -C "$B" -j"${JOBS:-4}" $(cat "$B/.libs") > "$B.build.log" 2>&1 || {
             echo "mesa-gl 失败，末尾："; tail -40 "$B.build.log"
             grep -nE "error:|FAILED" "$B.build.log" | head -25; exit 1; }
+          # DRI 的静态库单独补一手（app/CMakeLists 要 src/gallium/targets/dri/libgallium-<ver>.a）
+          ninja -C "$B" -j"${JOBS:-4}" src/gallium/targets/dri/libgallium-26.0.8.a >> "$B.build.log" 2>&1 || {
+            echo "DRI 静态库没编出来"; grep -nE "error:|FAILED" "$B.build.log" | head -10; }
+          ls -l "$B"/src/gallium/targets/dri/*.a 2>/dev/null || echo "仍然没有 DRI 的 .a"
           if [ -f "$B/src/egl/libEGL.a" ]; then echo "EGL 有了"; else echo "警告：没有 libEGL.a，GL 那半可能仍是缺的"; ls -l "$B/src/egl" | head; fi
           ls -l "$B/src/egl/libEGL.a" "$B/src/gallium/drivers/zink/libzink.a" "$B/src/mesa/libmesa.a" || true
           cd "$HOME/wineps4-build/build"
