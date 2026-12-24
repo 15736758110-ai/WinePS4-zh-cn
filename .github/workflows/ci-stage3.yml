@@ -121,7 +121,7 @@ jobs:
           grep -n "^libgallium_dri = " "$HOME/wineps4-build/src/mesa-gl/src/gallium/targets/dri/meson.build" | head -2
           ninja -t targets all 2>/dev/null | grep -o "src/gallium/targets/dri/libgallium[^:]*\.a" | sort -u | head -3
           ninja -j"$JOBS" src/gallium/targets/dri/libgallium-26.0.8.a || {
-            echo "=== 失败"; ninja -t targets all 2>/dev/null | grep "targets/dri" | head -10; exit 1; }
+            echo "=== 补编失败（不致命，交给 build.sh 报缺件）"; ninja -t targets all 2>/dev/null | grep "targets/dri" | head -10 || true; }
           ls -l "$D/libgallium-26.0.8.a"
 
       - name: 取 FFmpeg 两套静态库（stage2 的 artifact）

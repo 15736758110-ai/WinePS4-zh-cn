@@ -226,6 +226,11 @@ jobs:
           # 而且 app/CMakeLists.txt 要的就是静态 libgallium-<ver>.a，直接改成 static_library
           sed -i 's/^libgallium_dri = shared_library($/libgallium_dri = static_library(/' \
             "$SRC/src/gallium/targets/dri/meson.build"
+          # 名字单独由 libgallium_name 决定：shared 分支是 'gallium-@0@.so'，静态要的是 'gallium-@0@'
+          # 不改这条，static_library 也会产出 libgallium-26.0.8.so.a，app 要的 libgallium-26.0.8.a 永远不存在
+          sed -i "s/libgallium_name = 'gallium-@0@\\.so'/libgallium_name = 'gallium-@0@'/" \
+            "$SRC/src/gallium/targets/dri/meson.build"
+          grep -n "libgallium_name = " "$SRC/src/gallium/targets/dri/meson.build"
           grep -n "libgallium_dri = " "$SRC/src/gallium/targets/dri/meson.build"
           # static_library 不认 version / soversion / vs_module_defs，否则配置期就报关键字错
           sed -i '/^  version : gallium_dri_lib_version,$/d; /^  soversion : gallium_dri_lib_soversion,$/d; /^  vs_module_defs :/d; /^  version : dri_version,$/d; /^  soversion : dri_soversion,$/d' \
@@ -271,7 +276,9 @@ jobs:
             echo "mesa-gl 失败，末尾："; tail -40 "$B.build.log"
             grep -nE "error:|FAILED" "$B.build.log" | head -25; exit 1; }
           # DRI 的静态库单独补一手（app/CMakeLists 要 src/gallium/targets/dri/libgallium-<ver>.a）
-          ninja -C "$B" -j"${JOBS:-4}" src/gallium/targets/dri/libgallium-26.0.8.a >> "$B.build.log" 2>&1 || {
+          DRI_T=$(grep -o 'src/gallium/targets/dri/libgallium-26\.0\.8\.a' "$B/build.ninja" | head -1 || true)
+          echo "dri 目标：${DRI_T:-未找到}"
+          [ -n "$DRI_T" ] && ninja -C "$B" -j"${JOBS:-4}" "$DRI_T" >> "$B.build.log" 2>&1 || {
             echo "DRI 静态库没编出来"; grep -nE "error:|FAILED" "$B.build.log" | head -10; }
           ls -l "$B"/src/gallium/targets/dri/*.a 2>/dev/null || echo "仍然没有 DRI 的 .a"
           if [ -f "$B/src/egl/libEGL.a" ]; then echo "EGL 有了"; else echo "警告：没有 libEGL.a，GL 那半可能仍是缺的"; ls -l "$B/src/egl" | head; fi
