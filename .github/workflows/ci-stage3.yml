@@ -242,6 +242,18 @@ jobs:
           PY
           head -25 app/package.sh | tail -6
 
+      - name: 诊断源码树（为什么 unixlib 目标没有源）
+        run: |
+          cmake --version | head -1
+          S="$HOME/wine-ps4-build/src/wine"
+          echo "--- 树是否存在："; ls "$S" | head -5
+          echo "--- opengl32："; ls "$S/dlls/opengl32" | head -20
+          echo "--- winevulkan："; ls "$S/dlls/winevulkan" | head -20
+          echo "--- dwrite："; ls "$S/dlls/dwrite" | head -20
+          echo "--- winebus.sys："; ls "$S/dlls/winebus.sys" | head -20
+          echo "--- winegstreamer："; ls "$S/dlls/winegstreamer" | head -20
+          echo "--- CMakeLists 里的调用："; grep -n "wine_module_unixlib(opengl32\|wine_module_unixlib(dwrite" app/CMakeLists.txt
+
       - name: 编 wineps4 / wineps4-lite / launcher
         run: |
           set -e -o pipefail
