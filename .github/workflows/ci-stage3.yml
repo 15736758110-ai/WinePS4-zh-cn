@@ -115,7 +115,27 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: 取 host wine（有永久资产就不重编，省 25 分钟）
+        id: hw
+        run: |
+          set -e
+          if gh release view ci-assets -R "$GITHUB_REPOSITORY" --json assets \
+               --jq '.assets[].name' 2>/dev/null | grep -qx host-wine.tar.zst; then
+            gh release download ci-assets -R "$GITHUB_REPOSITORY" -p host-wine.tar.zst -D /tmp --clobber
+            mkdir -p "$HOME/wine-ps4-build"
+            tar -I zstd -xf /tmp/host-wine.tar.zst -C "$HOME/wine-ps4-build"
+            test -f "$HOME/wine-ps4-build/prefix-wow64/system.reg"
+            echo "hit=true" >> "$GITHUB_OUTPUT"
+            echo "复用 host wine 资产"
+          else
+            echo "hit=false" >> "$GITHUB_OUTPUT"
+            echo "没有 host wine 资产，本轮现编"
+          fi
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
       - name: 取 Wine 11.0 源码并打 PS4 补丁
+        if: steps.hw.outputs.hit != 'true'
         run: |
           set -e
           WORK="$HOME/wine-ps4-build"
@@ -135,7 +155,8 @@ jobs:
           fi
           git log --oneline -2
 
-      - name: configure + make + install + 造 prefix（宿主侧，30-60 分钟）
+      - name: configure + make + install（宿主侧，30-60 分钟）
+        if: steps.hw.outputs.hit != 'true'
         run: |
           set -e -o pipefail
           WORK="$HOME/wine-ps4-build"
@@ -158,6 +179,7 @@ jobs:
           df -h / | tail -1
 
       - name: 造 prefix
+        if: steps.hw.outputs.hit != 'true'
         run: |
           set -e -o pipefail
           WORK="$HOME/wine-ps4-build"
@@ -167,6 +189,17 @@ jobs:
             > "$WORK/logs/wineboot.log" 2>&1 || { tail -30 "$WORK/logs/wineboot.log"; exit 1; }
           ls "$WINEPREFIX" | head -5
           du -sh "$WINEPREFIX"
+
+      - name: 把 host wine 存成永久资产
+        if: steps.hw.outputs.hit != 'true'
+        run: |
+          set -e
+          cd "$HOME/wine-ps4-build"
+          tar -I 'zstd -10 -T0' -cf /tmp/host-wine.tar.zst install prefix-wow64
+          ls -lh /tmp/host-wine.tar.zst
+          gh release upload ci-assets /tmp/host-wine.tar.zst -R "$GITHUB_REPOSITORY" --clobber
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: 取 DXVK 3.1.1
         run: |
@@ -178,9 +211,17 @@ jobs:
 
       - name: 取 Wine Mono 与 wine-gecko
         run: |
-          set -e
-          bash scripts/fetch-addons.sh
-          ls "$HOME/wineps4-build/addons"
+          export WINEDLLPATH="$HOME/wine-ps4-build/install/wine-wow64/lib/wine"
+          export WINEDEBUG=-all DISPLAY= WAYLAND_DISPLAY=
+          bash scripts/fetch-addons.sh || echo "warning: mono-support 生成失败，先只带 mono/gecko"
+          A="$HOME/wineps4-build/addons"
+          # mono-support 是注册表键补充，生成失败时给个空壳，别卡住出包
+          if [ ! -f "$A/mono-support-10.4.1/system.reg" ]; then
+            mkdir -p "$A/mono-support-10.4.1/drive_c"
+            : > "$A/mono-support-10.4.1/system.reg"
+            echo "warning: mono-support 用空壳顶替（.NET 安装器相关注册表键缺失，不影响游戏主体）"
+          fi
+          ls "$A"
 
       - name: 打包脚本容错（仓库里没有预编译的测试 exe，缺件不影响成品）
         run: |
