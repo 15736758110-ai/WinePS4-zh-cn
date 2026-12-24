@@ -125,6 +125,14 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: 关掉 kit 的 SMB/NFS 支持（sysroot 里没有 libsmb2 / libnfs）
+        run: |
+          set -e
+          grep -n "PS4_KIT_NETFS" "$HOME/ps4-kit/ps4-kit.cmake" | head -3
+          sed -i 's/^option(PS4_KIT_NETFS .* ON)$/option(PS4_KIT_NETFS "SMB\/NFS shares under \/net (needs libsmb2 and libnfs)" OFF)/' \
+            "$HOME/ps4-kit/ps4-kit.cmake"
+          grep -n "PS4_KIT_NETFS" "$HOME/ps4-kit/ps4-kit.cmake" | head -3
+
       - name: 取 host wine（有永久资产就不重编，省 25 分钟）
         id: hw
         run: |
