@@ -53,6 +53,9 @@ jobs:
           git clone -q https://github.com/iHaiDeeZ/ps4-kit.git "$HOME/ps4-kit"
           git -C "$HOME/ps4-kit" checkout -q d01df4b
           chmod +x "$HOME/ps4-kit"/toolchain/*.sh "$HOME/ps4-kit"/gpu/*.sh "$HOME/ps4-kit"/scripts/*.sh 2>/dev/null || true
+          # toolchain/bin 里的 ps4-cc / ps4-c++ 也是脚本，没有可执行位时 configure 会报 Permission denied
+          chmod +x "$HOME/ps4-kit"/toolchain/bin/* 2>/dev/null || true
+          ls -l "$HOME/ps4-kit/toolchain/bin" | head
           mkdir -p "$HOME/ps4kit-build"/{src,build,out,logs,oelf,host-tools/bin} "$HOME/wineps4-build"
           git -C "$HOME/ps4-kit" log --oneline -1
 
