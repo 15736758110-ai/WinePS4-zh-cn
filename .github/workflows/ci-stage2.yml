@@ -196,11 +196,13 @@ jobs:
                --jq '.assets[].name' 2>/dev/null | grep -qx mesa-gl.tar.zst; then
             gh release download ci-assets -R "$GITHUB_REPOSITORY" -p mesa-gl.tar.zst -D /tmp --clobber
             tar -I zstd -xf /tmp/mesa-gl.tar.zst -C "$HOME/wineps4-build/build"
-            if [ -f "$HOME/wineps4-build/build/mesa-gl/src/egl/libEGL.a" ]; then
-              ls -l "$HOME/wineps4-build/build/mesa-gl/src/egl/libEGL.a"
+            if [ -f "$HOME/wineps4-build/build/mesa-gl/src/egl/libEGL.a" ] \
+               && [ -f "$HOME/wineps4-build/build/mesa-gl/src/gallium/targets/dri/libgallium-26.0.8.a" ]; then
+              ls -l "$HOME/wineps4-build/build/mesa-gl/src/egl/libEGL.a" \
+                    "$HOME/wineps4-build/build/mesa-gl/src/gallium/targets/dri/libgallium-26.0.8.a"
               echo "hit=true" >> "$GITHUB_OUTPUT"
             else
-              echo "资产里没有 libEGL.a（旧版是 -Dplatforms= 空的），重编"
+              echo "资产里缺 libEGL.a 或 libgallium-26.0.8.a，重编"
               rm -rf "$HOME/wineps4-build/build/mesa-gl"
               echo "hit=false" >> "$GITHUB_OUTPUT"
             fi
