@@ -231,6 +231,10 @@ jobs:
           sed -i 's/^  link_args : \[ld_args_bsymbolic, ld_args_gc_sections, link_args_for_egl\],/  link_args : [],/' \
             "$SRC/src/egl/meson.build"
           grep -n "^  link_args : " "$SRC/src/egl/meson.build"
+          # static_library 不认 version / soversion / vs_module_defs 这三个关键字，删掉对应行
+          sed -i '/^  version : egl_lib_version,$/d; /^  soversion : egl_lib_soversion,$/d; /^  vs_module_defs : egl_def$/d' \
+            "$SRC/src/egl/meson.build"
+          sed -n '203,220p' "$SRC/src/egl/meson.build"
           # 仍然报 --default-symver：这条不是 meson.build 里的，来自交叉文件/补丁里的链接参数，
           # 从交叉文件和整棵源码树里直接抹掉（lld 不认这个 GNU ld 选项）
           sed -i 's/--default-symver//g' "$PSB/mesa-ps4-cross.ini" || true
