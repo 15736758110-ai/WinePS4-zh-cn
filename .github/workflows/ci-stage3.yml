@@ -12,6 +12,9 @@ on:
         required: false
         default: "4"
 
+permissions:
+  contents: write
+
 jobs:
   stage3:
     runs-on: ubuntu-22.04
@@ -197,7 +200,8 @@ jobs:
           cd "$HOME/wine-ps4-build"
           tar -I 'zstd -10 -T0' -cf /tmp/host-wine.tar.zst install prefix-wow64
           ls -lh /tmp/host-wine.tar.zst
-          gh release upload ci-assets /tmp/host-wine.tar.zst -R "$GITHUB_REPOSITORY" --clobber
+          gh release upload ci-assets /tmp/host-wine.tar.zst -R "$GITHUB_REPOSITORY" --clobber \
+            || echo "warning: host wine 缓存上传失败，下轮还得重编"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
