@@ -231,6 +231,13 @@ jobs:
           sed -i 's/^  link_args : \[ld_args_bsymbolic, ld_args_gc_sections, link_args_for_egl\],/  link_args : [],/' \
             "$SRC/src/egl/meson.build"
           grep -n "^  link_args : " "$SRC/src/egl/meson.build"
+          # 仍然报 --default-symver：这条不是 meson.build 里的，来自交叉文件/补丁里的链接参数，
+          # 从交叉文件和整棵源码树里直接抹掉（lld 不认这个 GNU ld 选项）
+          sed -i 's/--default-symver//g' "$PSB/mesa-ps4-cross.ini" || true
+          grep -rl -- "--default-symver" "$SRC" 2>/dev/null | head -5 | while read -r f; do
+            sed -i 's/--default-symver//g' "$f"; echo "已清理：$f"
+          done || true
+          grep -n "c_link_args\|cpp_link_args" "$PSB/mesa-ps4-cross.ini" | head
           meson setup "$B" "$SRC" -Dbuildtype=release -Db_ndebug=true -Ddefault_library=static \
             -Dvulkan-drivers=amd -Dgallium-drivers=zink -Dplatforms= -Dllvm=disabled -Damd-use-llvm=false \
             -Dopengl=true -Dgles1=disabled -Dgles2=enabled -Dglx=disabled -Degl=enabled -Dgbm=disabled \
